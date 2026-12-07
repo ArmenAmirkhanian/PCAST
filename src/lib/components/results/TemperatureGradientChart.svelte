@@ -11,14 +11,44 @@
     thermalDisplayHours,
     type WeatherHourlyRow
   } from '$lib/stores/form';
+  import { get } from 'svelte/store';
   import { unitSystem, fToC } from '$lib/stores/units';
+  import type { UnitSystem } from '$lib/types';
   import { runModel } from '$lib/models/illitherm/run';
   import type { ModelInput, WeatherRow } from '$lib/models/illitherm/types';
   import type { Layout, PlotData } from 'plotly.js';
 
   // Additional thermal model inputs not sourced from other tabs
   let Hu = 375000; // J/kg — total heat of hydration (default: Type I/II)
-  let cc = 350;    // kg/m³ — cement content
+  let cc = 350;    // kg/m³ — cement content (canonical; the model works in SI)
+
+  // Cement content is entered in lb/yd³ under US units and kg/m³ under metric.
+  // `cc` stays in kg/m³; `ccShown` is the number in the input box. A unit
+  // switch re-derives the box from `cc`, rounded to a whole number.
+  const LBYD3_PER_KGM3 = 1.6855549;
+  const ccToDisplay = (kgm3: number, sys: UnitSystem) =>
+    sys === 'us' ? kgm3 * LBYD3_PER_KGM3 : kgm3;
+  const ccFromDisplay = (v: number, sys: UnitSystem) =>
+    sys === 'us' ? v / LBYD3_PER_KGM3 : v;
+  let ccSys: UnitSystem = get(unitSystem);
+  let ccShown: number | null = Math.round(ccToDisplay(cc, ccSys));
+  function syncCc(sys: UnitSystem) {
+    if (sys === ccSys) return;
+    ccSys = sys;
+    ccShown = Math.round(ccToDisplay(cc, sys));
+  }
+  $: syncCc($unitSystem);
+  function onCcInput(e: Event) {
+    const v = (e.currentTarget as HTMLInputElement).valueAsNumber;
+    ccShown = Number.isFinite(v) ? v : null;
+    if (Number.isFinite(v)) cc = ccFromDisplay(v, ccSys);
+  }
+  $: ccUnit = $unitSystem === 'us' ? 'lb/yd³' : 'kg/m³';
+  $: ccDefaultText = $unitSystem === 'us' ? '590 lb/yd³ (350 kg/m³)' : '350 kg/m³';
+
+  // Hu stays in J/kg in both unit systems (heat of hydration is reported in SI
+  // in the literature); under US units the BTU/lb equivalent is shown for reference.
+  const BTULB_PER_JKG = 1 / 2326;
 
   // Hours 1–72 available for display. The selection lives in a store so the PDF
   // report plots the same curves shown here.
@@ -261,20 +291,24 @@
           bind:value={Hu}
           min="0"
           step="1000" />
-        <p class="text-xs text-gray-500">Default: 375,000 J/kg (Type I/II)</p>
+        <p class="text-xs text-gray-500">
+          Default: 375,000 J/kg (Type I/II){#if $unitSystem === 'us' && typeof Hu === 'number'}
+            · Entered value ≈ {(Hu * BTULB_PER_JKG).toFixed(1)} BTU/lb{/if}
+        </p>
       </div>
       <div class="flex flex-col gap-1">
         <label for="input-cc" class="text-sm font-medium">
-          Cement Content, c<sub>c</sub> (kg/m³)
+          Cement Content, c<sub>c</sub> ({ccUnit})
         </label>
         <input
           id="input-cc"
           type="number"
           class="border rounded-lg p-2 text-sm"
-          bind:value={cc}
+          value={ccShown}
+          on:input={onCcInput}
           min="0"
           step="10" />
-        <p class="text-xs text-gray-500">Default: 350 kg/m³</p>
+        <p class="text-xs text-gray-500">Default: {ccDefaultText}</p>
       </div>
     </div>
     {#if $hydrationModelResults['schindler-folliard']}

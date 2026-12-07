@@ -21,6 +21,7 @@
   } from '$lib/stores/form';
   import type { CityLocation, PlacesIndex } from '$lib/types';
   import { isRainHour, rainPeriods, rainHourCount } from '$lib/utils/precip';
+  import { unitSystem, cToF } from '$lib/stores/units';
   import placesIndex from '$lib/data/places-index.json';
   import type { Config, Layout, PlotData } from 'plotly.js';
 
@@ -117,11 +118,26 @@
     cloud: 'HLY-CLDH-NORMAL',
     wind: 'HLY-WIND-AVGSPD'
   } as const;
-  const METRIC_DETAILS: Record<MetricKey, { title: string; unit: string }> = {
-    temp: { title: 'Temperature (°C)', unit: '°C' },
-    wind: { title: 'Wind Speed (m/s)', unit: 'm/s' },
+  // Weather series are held in SI (°C, m/s, mm; elevation m; distance km) so the
+  // thermal model can consume them directly. Everything below converts only for
+  // display, following the selected unit system — the same conventions the
+  // Report PDF tab uses (°F, mph, in, ft, mi).
+  $: us = $unitSystem === 'us';
+  $: tempUnit = us ? '°F' : '°C';
+  $: windUnit = us ? 'mph' : 'm/s';
+  $: precipUnit = us ? 'in' : 'mm';
+  $: distUnit = us ? 'mi' : 'km';
+  $: tempDisplay = (c: number | null) => (c === null ? null : us ? cToF(c) : c);
+  $: windDisplay = (mps: number | null) => (mps === null ? null : us ? mps * 2.23694 : mps);
+  $: precipDisplay = (mm: number | null | undefined) => (mm == null ? null : us ? mm * 0.0393701 : mm);
+  $: distDisplay = (km: number) => (us ? km * 0.621371 : km);
+  $: formatElevation = (value: number | null) =>
+    value === null ? '—' : us ? `${(value * 3.28084).toFixed(1)} ft` : `${value.toFixed(1)} m`;
+  $: METRIC_DETAILS = {
+    temp: { title: `Temperature (${tempUnit})`, unit: tempUnit },
+    wind: { title: `Wind Speed (${windUnit})`, unit: windUnit },
     cloud: { title: 'Cloud Cover (%)', unit: '%' }
-  };
+  } as Record<MetricKey, { title: string; unit: string }>;
   const metrics: MetricKey[] = ['temp', 'wind', 'cloud'];
 
   let selectedLocation: CityLocation | null = null;
@@ -300,7 +316,6 @@
     `${String(row.month).padStart(2, '0')}-${String(row.day).padStart(2, '0')} ${String(row.hour).padStart(2, '0')}:00`;
   const formatNumber = (value: number | null | undefined, digits = 1) =>
     value === null || value === undefined ? '—' : value.toFixed(digits);
-  const formatElevation = (value: number | null) => (value === null ? '—' : `${value.toFixed(1)} m`);
   /** Render an ISO instant as wall-clock time at the project site. */
   const formatIsoLocal = (iso: string | null, timeZone: string) => {
     if (!iso) return '—';
@@ -498,7 +513,9 @@
         const y: number[] = [];
         const stamp: string[] = [];
         for (const reading of station.hourly) {
-          const value = getMetricValue(reading, metric);
+          const raw = getMetricValue(reading, metric);
+          const value =
+            metric === 'temp' ? tempDisplay(raw) : metric === 'wind' ? windDisplay(raw) : raw;
           if (value === null) continue;
           x.push(reading.offsetHr);
           y.push(value);
@@ -511,7 +528,7 @@
           y,
           customdata: stamp,
           mode: 'lines+markers',
-          name: `${stationLabel} (${station.distanceKm.toFixed(1)} km)`,
+          name: `${stationLabel} (${distDisplay(station.distanceKm).toFixed(1)} ${distUnit})`,
           hovertemplate: `Hr %{x}: %{y:.1f} ${METRIC_DETAILS[metric].unit}<br>%{customdata}<extra></extra>`
         } satisfies PlotData;
       })
@@ -650,7 +667,9 @@
     chartImages.set(capturedImages);
   };
 
-  $: if (plotlyReady && stationDisplays.length) {
+  // $unitSystem is listed so a unit switch redraws the charts (and re-captures
+  // the PDF images) in the newly selected units.
+  $: if (plotlyReady && stationDisplays.length && $unitSystem) {
     renderCharts();
   } else if (plotlyReady && !stationDisplays.length) {
     clearCharts();
@@ -1318,7 +1337,7 @@ issued value and flagged as estimated.`;
                     <th class="px-3 py-2">Latitude</th>
                     <th class="px-3 py-2">Longitude</th>
                     <th class="px-3 py-2">Elevation</th>
-                    <th class="px-3 py-2">Distance (km)</th>
+                    <th class="px-3 py-2">Distance ({distUnit})</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y">
@@ -1336,7 +1355,7 @@ issued value and flagged as estimated.`;
                       <td class="px-3 py-2">{formatCoord(station.latitude)}</td>
                       <td class="px-3 py-2">{formatCoord(station.longitude)}</td>
                       <td class="px-3 py-2">{formatElevation(station.elevation)}</td>
-                      <td class="px-3 py-2">{station.distanceKm.toFixed(1)}</td>
+                      <td class="px-3 py-2">{distDisplay(station.distanceKm).toFixed(1)}</td>
                     </tr>
                   {/each}
                 </tbody>
@@ -1388,7 +1407,7 @@ issued value and flagged as estimated.`;
                     <p class="text-sm text-gray-600">
                       Offset span: 0–71 hrs{$weatherSource === 'forecast'
                         ? ''
-                        : ` · Distance ${station.distanceKm.toFixed(1)} km`}
+                        : ` · Distance ${distDisplay(station.distanceKm).toFixed(1)} ${distUnit}`}
                     </p>
                   </div>
                   <p class="text-xs text-gray-500">
@@ -1402,17 +1421,17 @@ issued value and flagged as estimated.`;
                         <th class="px-2 py-1">Offset hr</th>
                         <th class="px-2 py-1">Month-Day Hr</th>
                         <th class="px-2 py-1">
-                          {$weatherSource === 'forecast' ? 'Temp (°C)' : 'HLY Temp'}
+                          {$weatherSource === 'forecast' ? 'Temp' : 'HLY Temp'} ({tempUnit})
                         </th>
                         <th class="px-2 py-1">
                           {$weatherSource === 'forecast' ? 'Sky cover (%)' : 'HLY Cloud'}
                         </th>
                         <th class="px-2 py-1">
-                          {$weatherSource === 'forecast' ? 'Wind (m/s)' : 'HLY Wind'}
+                          {$weatherSource === 'forecast' ? 'Wind' : 'HLY Wind'} ({windUnit})
                         </th>
                         {#if $weatherSource === 'forecast'}
                           <th class="px-2 py-1">Precip (%)</th>
-                          <th class="px-2 py-1">QPF (mm)</th>
+                          <th class="px-2 py-1">QPF ({precipUnit})</th>
                           <th class="px-2 py-1">Source</th>
                         {/if}
                       </tr>
@@ -1422,16 +1441,16 @@ issued value and flagged as estimated.`;
                         <tr class="border-t {reading.estimated ? 'bg-amber-50' : ''}">
                           <td class="px-2 py-1">{reading.offsetHr}</td>
                           <td class="px-2 py-1">{formatTs(reading)}</td>
-                          <td class="px-2 py-1">{formatNumber(reading.temp)}</td>
+                          <td class="px-2 py-1">{formatNumber(tempDisplay(reading.temp))}</td>
                           <td class="px-2 py-1">{formatNumber(reading.cloud)}</td>
-                          <td class="px-2 py-1">{formatNumber(reading.wind)}</td>
+                          <td class="px-2 py-1">{formatNumber(windDisplay(reading.wind))}</td>
                           {#if $weatherSource === 'forecast'}
                             {@const wet = isRainHour(reading)}
                             <td class="px-2 py-1 {wet ? 'font-semibold text-sky-800' : ''}">
                               {formatNumber(reading.precipProbPct)}
                             </td>
                             <td class="px-2 py-1 {wet ? 'font-semibold text-sky-800' : ''}">
-                              {formatNumber(reading.precipAmountMm)}
+                              {formatNumber(precipDisplay(reading.precipAmountMm), us ? 2 : 1)}
                             </td>
                             <td class="px-2 py-1 {reading.estimated ? 'text-amber-800' : 'text-gray-500'}">
                               {reading.estimated ? 'estimated' : 'forecast'}
