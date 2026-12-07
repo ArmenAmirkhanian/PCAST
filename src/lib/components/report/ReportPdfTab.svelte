@@ -23,6 +23,7 @@
   import { HYDRATION_MODEL_NAMES, MODEL_VARIABLES, WC_NOTE_MODELS, MODEL_RESULT_LABELS } from '$lib/hydration-models';
   import type { HydrationModel } from '$lib/types';
   import { unitSystem, valueDp } from '$lib/stores/units';
+  import { effectiveKValue, mrFromCbr } from '$lib/models/stress/subgrade';
   import StaticMapView from '$lib/components/report/StaticMapView.svelte';
   import placesIndex from '$lib/data/places-index.json';
   import type { PlacesIndex } from '$lib/types';
@@ -1630,7 +1631,13 @@
               <tr><td>Ultimate degree of hydration</td><td class="mono">α<sub>u</sub></td><td class="mono num">{fmt(alphaUltimate)}</td></tr>
               <tr><td>Poisson's ratio</td><td class="mono">ν</td><td class="mono num">{fmt(snap.stressParams.poissonRatio)}</td></tr>
               <tr><td>Coefficient of thermal expansion</td><td class="mono">α</td><td class="mono num">{snap.stressParams.coteF.toExponential(2)} /°F</td></tr>
-              <tr><td>Modulus of subgrade reaction</td><td class="mono">k</td><td class="mono num">{fmtFixed(snap.stressParams.kValue, 0)} psi/in</td></tr>
+              {#if snap.stressParams.subgradeInput === 'cbr'}
+                <tr><td>Subgrade CBR (soaked)</td><td class="mono">CBR</td><td class="mono num">{fmt(snap.stressParams.subgradeCbr)} %</td></tr>
+                <tr><td>Subgrade resilient modulus (AASHTO 1993: 1500 × CBR)</td><td class="mono">M<sub>R</sub></td><td class="mono num">{fmtFixed(mrFromCbr(snap.stressParams.subgradeCbr), 0)} psi</td></tr>
+              {:else if snap.stressParams.subgradeInput === 'mr'}
+                <tr><td>Subgrade resilient modulus</td><td class="mono">M<sub>R</sub></td><td class="mono num">{fmtFixed(snap.stressParams.subgradeMrPsi, 0)} psi</td></tr>
+              {/if}
+              <tr><td>Modulus of subgrade reaction{snap.stressParams.subgradeInput === 'k' ? '' : ' (AASHTO 1993: M_R ÷ 19.4, static)'}</td><td class="mono">k</td><td class="mono num">{fmtFixed(effectiveKValue(snap.stressParams), 0)} psi/in</td></tr>
               <tr><td>Slab–base friction</td><td class="mono">k<sub>h</sub></td><td class="mono num">{fmt(snap.stressParams.frictionCoefficient)} psi/in</td></tr>
               <tr><td>Normalised saw-cut depth</td><td class="mono">a/h</td><td class="mono num">{snap.stressParams.sawcutNormalized === '' ? 'Free joint' : fmt(snap.stressParams.sawcutNormalized as number)}</td></tr>
               <tr><td>Creep coefficient</td><td class="mono">a₁</td><td class="mono num">{fmt(snap.stressParams.creepA1)}</td></tr>

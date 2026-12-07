@@ -14,6 +14,9 @@
     weatherHourlyData
   } from '$lib/stores/form';
   import { unitSystem } from '$lib/stores/units';
+  import {
+    effectiveKValue, mrFromCbr, AASHTO_CBR_LIMIT, type SubgradeInputMode
+  } from '$lib/models/stress/subgrade';
   import { rainPeriods, rainHourCount } from '$lib/utils/precip';
   import { runStressModel } from '$lib/models/stress/run';
   import { buildStressInput } from '$lib/models/stress/inputs';
@@ -35,6 +38,7 @@
 
   const PSI_TO_MPA = 0.00689476;
   const KI_US_TO_SI = 0.00109877; // psi·in^0.5 → MPa·m^0.5
+  const PCI_TO_MPA_PER_M = 0.271447; // psi/in → MPa/m (subgrade k)
 
   $: stressUnit = sys === 'us' ? 'psi' : 'MPa';
   $: kiUnit     = sys === 'us' ? 'psi·in½' : 'MPa·m½';
@@ -44,6 +48,41 @@
   $: toStress = (psi: number) => (sys === 'us' ? psi : psi * PSI_TO_MPA);
   $: toKI     = (v: number)   => (sys === 'us' ? v : v * KI_US_TO_SI);
   $: toDeltaT = (dF: number)  => (sys === 'us' ? dF : (dF * 5) / 9);
+  // Subgrade k is stored in psi/in; under metric it is shown and entered in MPa/m.
+  $: kUnit    = sys === 'us' ? 'psi/in' : 'MPa/m';
+  $: kDisplay = sys === 'us'
+    ? $stressParams.kValue
+    : Number(($stressParams.kValue * PCI_TO_MPA_PER_M).toFixed(1));
+  function onKChange(e: Event) {
+    const v = (e.currentTarget as HTMLInputElement).valueAsNumber;
+    if (!Number.isFinite(v)) return;
+    updateStressParams({ kValue: sys === 'us' ? v : v / PCI_TO_MPA_PER_M });
+  }
+
+  // Subgrade support may be entered as k, M_R or CBR; M_R and CBR are converted
+  // to k with the AASHTO (1993) relations before the model runs (see subgrade.ts).
+  // M_R is stored in psi and shown in MPa under metric.
+  $: mrUnit    = sys === 'us' ? 'psi' : 'MPa';
+  $: mrDisplay = sys === 'us'
+    ? $stressParams.subgradeMrPsi
+    : Number(($stressParams.subgradeMrPsi * PSI_TO_MPA).toFixed(1));
+  function onMrChange(e: Event) {
+    const v = (e.currentTarget as HTMLInputElement).valueAsNumber;
+    updateStressParams({ subgradeMrPsi: !Number.isFinite(v) ? NaN : sys === 'us' ? v : v / PSI_TO_MPA });
+  }
+  function onCbrChange(e: Event) {
+    const v = (e.currentTarget as HTMLInputElement).valueAsNumber;
+    updateStressParams({ subgradeCbr: Number.isFinite(v) ? v : NaN });
+  }
+  $: effectiveK = effectiveKValue($stressParams);
+  $: effectiveKShown = !Number.isFinite(effectiveK)
+    ? '—'
+    : sys === 'us'
+      ? `${effectiveK.toFixed(0)} psi/in`
+      : `${(effectiveK * PCI_TO_MPA_PER_M).toFixed(1)} MPa/m`;
+  $: derivedMrShown = sys === 'us'
+    ? `${mrFromCbr($stressParams.subgradeCbr).toFixed(0)} psi`
+    : `${(mrFromCbr($stressParams.subgradeCbr) * PSI_TO_MPA).toFixed(1)} MPa`;
 
   // ── Run state ──────────────────────────────────────────────────────────
   let isRunning = false;
@@ -134,7 +173,7 @@
         jointSpacingFt: $slabLayout.jointSpacing as number,
         poissonRatio: p.poissonRatio,
         coteF: p.coteF,
-        kValue: p.kValue,
+        kValue: effectiveKValue(p),
         frictionCoefficient: p.frictionCoefficient
       },
       matureModulusPsi: p.matureModulusPsi,
@@ -686,12 +725,53 @@
           value={$stressParams.coteF}
           on:change={(e) => updateStressParams({ coteF: +(e.currentTarget as HTMLInputElement).value })} />
       </label>
-      <label class="flex flex-col gap-1 text-sm">
-        <span class="font-medium">Subgrade k (psi/in)</span>
-        <input type="number" min="1" step="10" class="rounded-lg border p-2"
-          value={$stressParams.kValue}
-          on:change={(e) => updateStressParams({ kValue: +(e.currentTarget as HTMLInputElement).value })} />
-      </label>
+      <div class="flex flex-col gap-1 text-sm">
+        <label class="flex flex-col gap-1">
+          <span class="font-medium">Subgrade support input</span>
+          <select class="rounded-lg border p-2"
+            value={$stressParams.subgradeInput}
+            on:change={(e) => updateStressParams({ subgradeInput: (e.currentTarget as HTMLSelectElement).value as SubgradeInputMode })}>
+            <option value="k">Modulus of subgrade reaction, k</option>
+            <option value="mr">Resilient modulus, MR</option>
+            <option value="cbr">California Bearing Ratio, CBR</option>
+          </select>
+        </label>
+        {#if $stressParams.subgradeInput === 'k'}
+          <label class="flex flex-col gap-1">
+            <span class="font-medium">Subgrade k ({kUnit})</span>
+            <input type="number" min="1" step={sys === 'us' ? 10 : 1} class="rounded-lg border p-2"
+              value={kDisplay}
+              on:change={onKChange} />
+          </label>
+        {:else if $stressParams.subgradeInput === 'mr'}
+          <label class="flex flex-col gap-1">
+            <span class="font-medium">Subgrade M<sub>R</sub> ({mrUnit})</span>
+            <input type="number" min="0" step={sys === 'us' ? 500 : 1} class="rounded-lg border p-2"
+              value={mrDisplay}
+              on:change={onMrChange} />
+          </label>
+          <span class="text-xs text-gray-500">
+            k = M<sub>R</sub> / 19.4 = <strong>{effectiveKShown}</strong> (AASHTO 1993, static k, no base layer)
+          </span>
+        {:else}
+          <label class="flex flex-col gap-1">
+            <span class="font-medium">Subgrade CBR (%)</span>
+            <input type="number" min="0" step="0.5" class="rounded-lg border p-2"
+              value={$stressParams.subgradeCbr}
+              on:change={onCbrChange} />
+          </label>
+          <span class="text-xs text-gray-500">
+            M<sub>R</sub> = 1500 × CBR = {derivedMrShown}; k = M<sub>R</sub> / 19.4 =
+            <strong>{effectiveKShown}</strong> (AASHTO 1993, static k, no base layer)
+          </span>
+          {#if $stressParams.subgradeCbr > AASHTO_CBR_LIMIT}
+            <span class="text-xs text-amber-700">
+              The 1500 × CBR correlation is intended for fine-grained soils with soaked CBR ≤ {AASHTO_CBR_LIMIT};
+              above that it can overestimate M<sub>R</sub>. Consider entering M<sub>R</sub> or k directly.
+            </span>
+          {/if}
+        {/if}
+      </div>
       <label class="flex flex-col gap-1 text-sm">
         <span class="font-medium">Friction k<sub>h</sub> (psi/in)</span>
         <input type="number" min="0" step="0.1" class="rounded-lg border p-2"

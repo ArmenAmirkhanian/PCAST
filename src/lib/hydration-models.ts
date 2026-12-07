@@ -1,8 +1,10 @@
 import type { HydrationModel } from '$lib/types';
 
 export const HYDRATION_MODELS: { id: HydrationModel; name: string; recommended: boolean }[] = [
-  { id: 'bentz',              name: 'Bentz (2006)',                  recommended: true  },
-  { id: 'schindler-folliard', name: 'Schindler and Folliard (2005)', recommended: true  }
+  // Only the Concrete Maturity Model (rendered separately in MaterialsInput) carries
+  // the Default/Recommended tags; these alternatives are offered without one.
+  { id: 'bentz',              name: 'Bentz (2006)',                  recommended: false },
+  { id: 'schindler-folliard', name: 'Schindler and Folliard (2005)', recommended: false }
 ];
 
 export const HYDRATION_MODEL_NAMES: Record<HydrationModel, string> = Object.fromEntries(

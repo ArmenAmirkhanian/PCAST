@@ -9,6 +9,7 @@ import type {
 import type { HydrationModel } from '$lib/types';
 import type { ModelOutput } from '$lib/models/illitherm/types';
 import type { StressOutput, CreepModel } from '$lib/models/stress/types';
+import type { SubgradeInputMode } from '$lib/models/stress/subgrade';
 import { localTodayISO } from '$lib/utils/time';
 
 // Local, not UTC — `toISOString()` would already read as tomorrow for a US
@@ -167,8 +168,15 @@ export type StressParamsForm = {
   poissonRatio: number;
   /** Coefficient of thermal expansion (1/°F) */
   coteF: number;
-  /** Modulus of subgrade reaction k (psi/in) */
+  /** How subgrade support is entered: k directly, or M_R / CBR converted to k (AASHTO 1993) */
+  subgradeInput: SubgradeInputMode;
+  /** Modulus of subgrade reaction k (psi/in), as entered directly. The model
+   *  receives effectiveKValue(...) from $lib/models/stress/subgrade instead. */
   kValue: number;
+  /** Subgrade resilient modulus M_R (psi) */
+  subgradeMrPsi: number;
+  /** Subgrade soaked CBR (%) */
+  subgradeCbr: number;
   /** Horizontal slab-base restraint coefficient (psi/in) */
   frictionCoefficient: number;
   /** Fully-hydrated / 28-day elastic modulus (psi) */
@@ -188,7 +196,10 @@ export type StressParamsForm = {
 export const DEFAULT_STRESS_PARAMS: StressParamsForm = {
   poissonRatio:        0.15,
   coteF:               5.5e-6,
+  subgradeInput:       'k',
   kValue:              200,
+  subgradeMrPsi:       4000,
+  subgradeCbr:         3,
   frictionCoefficient: 1.5,
   matureModulusPsi:    4_000_000,
   sawcutNormalized:    0.25,

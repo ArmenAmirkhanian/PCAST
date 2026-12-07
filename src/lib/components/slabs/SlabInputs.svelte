@@ -132,6 +132,12 @@
       class="border rounded-lg p-2 bg-gray-50 text-gray-700"
       bind:value={$slabLayout.baseType}
       readonly
-      aria-readonly="true" />
+      aria-readonly="true"
+      aria-describedby="base-type-note" />
+    <p id="base-type-note" class="text-xs text-gray-500">
+      Fixed. The thermal and stress models assume the slab rests on an unbound granular
+      base; stabilized (cement-treated, lean concrete) and asphalt bases are outside the
+      current scope of the tool.
+    </p>
   </div>
 </div>
