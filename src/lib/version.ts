@@ -39,13 +39,13 @@
  */
 
 /** Release version of the web application as a whole. Mirrors package.json. */
-export const APP_VERSION = '1.4.0';
+export const APP_VERSION = '1.5.0';
 
 /**
  * Version of the design-calculation methodology — the number that makes a
  * printed report reproducible. Changes only when computed results can change.
  */
-export const CALC_VERSION = '1.2.0';
+export const CALC_VERSION = '2.0.0';
 
 /** ISO date (yyyy-mm-dd) on which CALC_VERSION took effect. */
 export const CALC_VERSION_DATE = '2026-12-08';
@@ -100,7 +100,7 @@ export const CALC_MODULES: Record<CalcModuleId, CalcModule> = {
   stress: {
     id: 'stress',
     label: 'Early-Age Stress & Creep',
-    version: '1.2.0',
+    version: '2.0.0',
     date: '2026-12-08',
     basis:
       'Beam-on-elastic-foundation stress analysis with a creep-compliance pseudo-load ' +
@@ -137,6 +137,35 @@ export interface CalcChangelogEntry {
  * Newest first. CALC_CHANGELOG[0] must match CALC_VERSION / CALC_VERSION_DATE.
  */
 export const CALC_CHANGELOG: CalcChangelogEntry[] = [
+  {
+    version: '2.0.0',
+    date: '2026-12-08',
+    modules: ['stress'],
+    summary:
+      'Stress analysis re-aligned in time; latest safe saw-cut time and saw-cut risk added; all times are hours after placement.',
+    changes: [
+      'Corrected a one-hour misalignment in the stress analysis. Each hour paired the slab ' +
+        'temperature profile from one hour earlier with the stiffness and tensile strength of ' +
+        'the hour itself. Temperature, stiffness and strength are now taken at the same hour ' +
+        'after placement. Stress, cracking-hour and saw-cut-verdict results change for every ' +
+        'project; the size of the change depends on how fast the slab temperature moves around ' +
+        'the set time and the crack hour. A predicted crack hour can move by up to an hour in ' +
+        'either direction. Reports from earlier versions should be re-run.',
+      'Every hour shown or printed is now whole hours after the placement start time entered on ' +
+        'Project Info (0 = placement). Earlier versions numbered the stress, thermal, ' +
+        'precipitation and evaporation hours from 1 at placement, so "hour 11" in an older ' +
+        'report means 10 hours after placement, and those charts read one hour late. Maturity ' +
+        'and weather offsets were already counted from 0 and are unchanged.',
+      'New output: the latest safe saw-cut time, taken as one hour before the hour the slab is ' +
+        'predicted to crack if it is never cut, with no other safety margin applied.',
+      'New output: a Low / Moderate / High saw-cut timing risk, from the margin in hours between ' +
+        'the planned saw-cut and the latest safe time (High if later; Moderate if less than 2 h ' +
+        'earlier; Low otherwise or if no natural crack is predicted in the analysis window).',
+      'The saw-cut time is now entered as whole hours after placement rather than as a clock ' +
+        'time, and manual weather tables are numbered 0–71 hours after placement (previously ' +
+        '1–72).'
+    ]
+  },
   {
     version: '1.2.0',
     date: '2026-12-08',

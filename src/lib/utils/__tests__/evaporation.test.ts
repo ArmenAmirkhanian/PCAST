@@ -57,17 +57,17 @@ describe('assessEvaporation', () => {
     rhPct: i === 5 ? null : 20
   }));
 
-  it('assesses only the first EVAP_WINDOW_HOURS hours, numbered from 1', () => {
+  it('assesses only the first EVAP_WINDOW_HOURS hours, numbered as hours after placement', () => {
     const a = assessEvaporation(rows, 30)!;
     expect(a.hours).toHaveLength(EVAP_WINDOW_HOURS);
-    expect(a.hours[0].hour).toBe(1);
-    expect(a.hours.at(-1)!.hour).toBe(EVAP_WINDOW_HOURS);
+    expect(a.hours[0].hour).toBe(0);
+    expect(a.hours.at(-1)!.hour).toBe(EVAP_WINDOW_HOURS - 1);
   });
 
   it('finds the peak hour and skips hours without humidity', () => {
     const a = assessEvaporation(rows, 30)!;
-    expect(a.peakHour).toBe(3); // offset 2 is the windy hour
-    expect(a.missingRhHours).toEqual([6]);
+    expect(a.peakHour).toBe(2); // offset 2 is the windy hour
+    expect(a.missingRhHours).toEqual([5]);
     expect(a.hours[5].rateKg).toBeNull();
   });
 
@@ -86,7 +86,8 @@ describe('assessEvaporation', () => {
 
 describe('hourSpanLabel', () => {
   it('collapses consecutive hours', () => {
-    expect(hourSpanLabel([3, 1, 2, 7, 9, 10])).toBe('h1–3, h7, h9–10');
+    expect(hourSpanLabel([3, 1, 2, 7, 9, 10])).toBe('hours 1–3, 7, 9–10 after placement');
+    expect(hourSpanLabel([4])).toBe('hour 4 after placement');
     expect(hourSpanLabel([])).toBe('');
   });
 });

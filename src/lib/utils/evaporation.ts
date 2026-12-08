@@ -91,7 +91,7 @@ export type EvapInputRow = {
 };
 
 export type EvapHour = {
-  /** Model hour, 1 = placement hour (offsetHr + 1). */
+  /** Hours after placement (= offsetHr; 0 = placement). */
   hour: number;
   airTempC: number;
   windMps: number;
@@ -134,7 +134,7 @@ export function assessEvaporation(
       const rateKg =
         rh === null ? null : unoEvaporationRate(concreteTempC, r.airTempC, rh, r.windMps * 3.6);
       return {
-        hour: r.offsetHr + 1,
+        hour: r.offsetHr,
         airTempC: r.airTempC,
         windMps: r.windMps,
         rhPct: rh,
@@ -163,7 +163,10 @@ export function assessEvaporation(
   };
 }
 
-/** "h1–3, h7" — consecutive hours collapsed, as the rain warnings quote them. */
+/**
+ * "hours 1–3, 7 after placement" — consecutive hours (hours after placement)
+ * collapsed, as the rain and evaporation warnings quote them.
+ */
 export function hourSpanLabel(hours: number[]): string {
   const sorted = [...hours].sort((a, b) => a - b);
   const spans: string[] = [];
@@ -171,8 +174,10 @@ export function hourSpanLabel(hours: number[]): string {
   while (i < sorted.length) {
     let j = i;
     while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j++;
-    spans.push(i === j ? `h${sorted[i]}` : `h${sorted[i]}–${sorted[j]}`);
+    spans.push(i === j ? `${sorted[i]}` : `${sorted[i]}–${sorted[j]}`);
     i = j + 1;
   }
-  return spans.join(', ');
+  if (!spans.length) return '';
+  const plural = sorted.length > 1;
+  return `${plural ? 'hours' : 'hour'} ${spans.join(', ')} after placement`;
 }

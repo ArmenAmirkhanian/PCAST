@@ -58,10 +58,10 @@ describe('rainPeriods', () => {
     expect(rainHourCount([])).toBe(0);
   });
 
-  it('shifts offsets onto the model-hour axis (offset 0 is hour 1)', () => {
+  it('reports hours after placement, the same count as the offsets (offset 0 is hour 0)', () => {
     const rows = [row(0, 90), row(1, 10), row(2, 10)];
     expect(rainPeriods(rows)).toEqual([
-      { startHour: 1, endHour: 1, peakProbPct: 90, peakAmountMm: 0 }
+      { startHour: 0, endHour: 0, peakProbPct: 90, peakAmountMm: 0 }
     ]);
   });
 
@@ -69,7 +69,7 @@ describe('rainPeriods', () => {
     const rows = [row(4, 10), row(5, 60), row(6, 80, 2), row(7, 55), row(8, 10)];
     const periods = rainPeriods(rows);
     expect(periods).toHaveLength(1);
-    expect(periods[0]).toMatchObject({ startHour: 6, endHour: 8, peakProbPct: 80, peakAmountMm: 2 });
+    expect(periods[0]).toMatchObject({ startHour: 5, endHour: 7, peakProbPct: 80, peakAmountMm: 2 });
     expect(rainHourCount(periods)).toBe(3);
   });
 
@@ -77,10 +77,10 @@ describe('rainPeriods', () => {
     const rows = [row(0, 90), row(1, 10), row(2, 90)];
     const periods = rainPeriods(rows);
     expect(periods.map((p) => [p.startHour, p.endHour])).toEqual([
-      [1, 1],
-      [3, 3]
+      [0, 0],
+      [2, 2]
     ]);
-    expect(firstRainHour(periods)).toBe(1);
+    expect(firstRainHour(periods)).toBe(0);
     expect(rainHourCount(periods)).toBe(2);
   });
 
@@ -89,22 +89,22 @@ describe('rainPeriods', () => {
     // one. Bridging it would claim knowledge the forecast did not supply.
     const rows = [row(0, 90), row(1, 90), row(3, 90)];
     expect(rainPeriods(rows).map((p) => [p.startHour, p.endHour])).toEqual([
-      [1, 2],
-      [4, 4]
+      [0, 1],
+      [3, 3]
     ]);
   });
 
   it('sorts before grouping, so out-of-order rows still merge', () => {
     const rows = [row(6, 90), row(4, 90), row(5, 90)];
     expect(rainPeriods(rows)).toEqual([
-      { startHour: 5, endHour: 7, peakProbPct: 90, peakAmountMm: 0 }
+      { startHour: 4, endHour: 6, peakProbPct: 90, peakAmountMm: 0 }
     ]);
   });
 
   it('reports null peaks when a span was flagged by the other signal alone', () => {
     const rows = [{ offsetHr: 0, precipAmountMm: 3 }];
     expect(rainPeriods(rows)).toEqual([
-      { startHour: 1, endHour: 1, peakProbPct: null, peakAmountMm: 3 }
+      { startHour: 0, endHour: 0, peakProbPct: null, peakAmountMm: 3 }
     ]);
   });
 

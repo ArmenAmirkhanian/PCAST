@@ -373,7 +373,7 @@
         <table class="min-w-full text-xs">
           <thead class="sticky top-0 bg-gray-50 z-10">
             <tr>
-              <th class="px-3 py-2 text-left font-medium text-gray-600 border-b">Hour</th>
+              <th class="px-3 py-2 text-left font-medium text-gray-600 border-b">Hours after placement</th>
               <th class="px-3 py-2 text-right font-medium text-gray-600 border-b">Equiv. Age (hr)</th>
               <th class="px-3 py-2 text-right font-medium text-gray-600 border-b">Hydration (α)</th>
               <th class="px-3 py-2 text-right font-medium text-gray-600 border-b">Heat Rate (J/g/hr)</th>

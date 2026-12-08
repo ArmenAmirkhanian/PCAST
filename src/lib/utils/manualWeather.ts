@@ -15,6 +15,7 @@
  */
 
 import { MS_PER_HOUR } from '$lib/utils/time';
+import { hourSpanLabel } from '$lib/utils/evaporation';
 
 // Local copies: the units store reads localStorage at import, which a pure
 // module (and its tests) must not depend on.
@@ -84,13 +85,13 @@ export function validateManualRows(rows: ManualRow[]): string[] {
     return errors;
   }
   const missing = (field: ManualField) =>
-    rows.map((r, i) => (r[field] === null ? i + 1 : null)).filter((h): h is number => h !== null);
+    rows.map((r, i) => (r[field] === null ? i : null)).filter((h): h is number => h !== null);
   const outOfRange = (field: ManualField) =>
     rows
       .map((r, i) => {
         const v = r[field];
         const { min, max } = MANUAL_LIMITS[field];
-        return v !== null && (!Number.isFinite(v) || v < min || v > max) ? i + 1 : null;
+        return v !== null && (!Number.isFinite(v) || v < min || v > max) ? i : null;
       })
       .filter((h): h is number => h !== null);
 
@@ -113,13 +114,13 @@ export function validateManualRows(rows: ManualRow[]): string[] {
 
 /** Hours with no relative humidity — allowed, but the evaporation check skips them. */
 export function hoursMissingRh(rows: ManualRow[]): number[] {
-  return rows.map((r, i) => (r.rhPct === null ? i + 1 : null)).filter((h): h is number => h !== null);
+  return rows.map((r, i) => (r.rhPct === null ? i : null)).filter((h): h is number => h !== null);
 }
 
 export type CsvImport = {
   /** Rows indexed 0–71; `null` where the CSV did not supply that hour. */
   rows: (ManualRow | null)[];
-  /** Hours (1–72) the CSV supplied. */
+  /** Hours after placement (0–71) the CSV supplied. */
   imported: number[];
   /** Per-line problems; lines with problems are skipped. */
   errors: string[];
@@ -128,7 +129,7 @@ export type CsvImport = {
 /**
  * Parse pasted CSV / spreadsheet text.
  *
- * Columns, in order: hour (1–72, 1 = placement hour), air temperature, wind
+ * Columns, in order: hours after placement (0–71, 0 = placement), air temperature, wind
  * speed, cloud cover (%), relative humidity (%, optional). Temperature and wind
  * are in the user's selected units (°F / mph, or °C / m/s). Comma, tab or
  * semicolon separated, so a block copied straight out of Excel works. A first
@@ -155,8 +156,10 @@ export function parseManualCsv(text: string, us: boolean): CsvImport {
       return;
     }
     const hour = Number(cells[0]);
-    if (!Number.isInteger(hour) || hour < 1 || hour > MANUAL_HOURS) {
-      errors.push(`Line ${lineNo}: hour must be a whole number from 1 to ${MANUAL_HOURS}.`);
+    if (!Number.isInteger(hour) || hour < 0 || hour > MANUAL_HOURS - 1) {
+      errors.push(
+        `Line ${lineNo}: hour must be a whole number of hours after placement, 0 to ${MANUAL_HOURS - 1}.`
+      );
       return;
     }
     const nums = cells.slice(1, 5).map((c) => (c === '' ? null : Number(c)));
@@ -166,8 +169,8 @@ export function parseManualCsv(text: string, us: boolean): CsvImport {
       return;
     }
     const [t, w, c, rh] = nums;
-    if (rows[hour - 1]) errors.push(`Line ${lineNo}: hour ${hour} appears more than once; the later line wins.`);
-    rows[hour - 1] = {
+    if (rows[hour]) errors.push(`Line ${lineNo}: hour ${hour} appears more than once; the later line wins.`);
+    rows[hour] = {
       airTempC: t === null ? null : us ? fToC(t) : t,
       windMps: w === null ? null : us ? w / MPH_PER_MPS : w,
       cloudPct: c ?? null,
@@ -188,7 +191,7 @@ export function manualRowsToCsv(rows: ManualRow[], us: boolean): string {
     : 'hour,air_temp_C,wind_mps,cloud_pct,rh_pct';
   const body = rows.map((r, i) =>
     [
-      i + 1,
+      i,
       fmt(r.airTempC === null ? null : us ? cToF(r.airTempC) : r.airTempC, 1),
       fmt(r.windMps === null ? null : us ? r.windMps * MPH_PER_MPS : r.windMps, 1),
       fmt(r.cloudPct, 0),
@@ -202,15 +205,7 @@ function isNumeric(s: string | undefined): boolean {
   return s !== undefined && s !== '' && Number.isFinite(Number(s));
 }
 
-/** "hours 3–5, 9" */
+/** "hours 3–5, 9 after placement" */
 function spanList(hours: number[]): string {
-  const parts: string[] = [];
-  let i = 0;
-  while (i < hours.length) {
-    let j = i;
-    while (j + 1 < hours.length && hours[j + 1] === hours[j] + 1) j++;
-    parts.push(i === j ? `${hours[i]}` : `${hours[i]}–${hours[j]}`);
-    i = j + 1;
-  }
-  return `hour${hours.length === 1 ? '' : 's'} ${parts.join(', ')}`;
+  return hourSpanLabel(hours);
 }

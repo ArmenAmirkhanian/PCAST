@@ -118,7 +118,8 @@ export type MaterialsForm = {
 export type SlabLayoutForm = {
   thickness: number | '';    // canonical internal units: inches
   jointSpacing: number | ''; // canonical internal units: feet
-  sawCutHour: string;
+  /** Expected saw-cut, whole hours after placement (Project Info start time). */
+  sawCutHoursAfter: number | '';
   jointType: 'Aggregate Interlock' | 'Aggregate Interlock with Dowels';
   baseType: string;
 };

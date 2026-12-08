@@ -136,8 +136,8 @@ describe('runStressModel – hour-alignment validation', () => {
 // ---------------------------------------------------------------------------
 
 function syntheticArgs(overrides: Partial<BuildStressInputArgs> = {}): BuildStressInputArgs {
-  // thermal[i] is hour i+1; 24 hours of a simple cooling gradient
-  const thermal = Array.from({ length: 24 }, (_, i) => {
+  // thermal[i] is i hours after placement; hours 0–24 of a simple cooling gradient
+  const thermal = Array.from({ length: 25 }, (_, i) => {
     const top = 30 - i * 0.5;      // °C surface cooling over time
     const bottom = 28 - i * 0.2;   // bottom cools slower
     return { temps: [top, (top + bottom) / 2, bottom] };
@@ -217,6 +217,22 @@ describe('buildStressInput', () => {
     }
   });
 
+  it('reads every source at the same hour after placement (thermal[h], maturity hour h)', () => {
+    const args = syntheticArgs();
+    const { input } = buildStressInput(args);
+    const mean = (t: number[]) => t.reduce((a, b) => a + b, 0) / t.length;
+    const ref = mean(args.thermal[8].temps);
+    const row12 = input!.hourlyInputs.find((r) => r.hour === 12)!;
+    expect(row12.uniformTempChange).toBeCloseTo((mean(args.thermal[12].temps) - ref) * 1.8, 10);
+    const alpha12 = args.maturity.find((m) => m.hour === 12)!.degreeOfHydration;
+    expect(row12.elasticModulus).toBeCloseTo(4_000_000 * (alpha12 / 0.85), 6);
+  });
+
+  it('defaults the window to the last thermal profile', () => {
+    const { input } = buildStressInput(syntheticArgs({ endHour: undefined }));
+    expect(input!.endHour).toBe(24);
+  });
+
   it('clamps the analysis window to available thermal data and notes it', () => {
     const { input, notes } = buildStressInput(syntheticArgs({ endHour: 72 }));
     expect(input!.endHour).toBe(24);
@@ -255,7 +271,7 @@ describe('buildStressInput', () => {
   it('forwards an in-window sawCutHour and notes the continuous-until-cut regime', () => {
     const { input, notes } = buildStressInput(syntheticArgs({ sawCutHour: 14 }));
     expect(input!.sawCutHour).toBe(14);
-    expect(notes.some((n) => /continuous.*until the saw-cut at hour 14/i.test(n))).toBe(true);
+    expect(notes.some((n) => /continuous.*until the saw-cut at 14 h after placement/i.test(n))).toBe(true);
   });
 
   it('notes when the saw-cut falls at/before the set time (jointed throughout)', () => {

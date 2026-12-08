@@ -5,13 +5,12 @@
     toDisplaySpacing, fromDisplaySpacing, spacingUnit, spacingStep, spacingPlaceholder,
     inputDp, valueDp
   } from '$lib/stores/units';
-  import { slabLayout, updateSlabLayout } from '$lib/stores/form';
-  import { buildWholeHours } from '$lib/utils/time';
+  import { slabLayout, updateSlabLayout, projectInfo } from '$lib/stores/form';
+  import { SAW_CUT_HOUR_CHOICES, clockAfterPlacement } from '$lib/utils/time';
   import type { UnitSystem } from '$lib/types';
   import FieldHelp from '$lib/components/ui/FieldHelp.svelte';
   import { sharedInputErrors } from '$lib/stores/validation';
 
-  const HOURS = buildWholeHours();
   const JOINT_TYPES = ['Aggregate Interlock', 'Aggregate Interlock with Dowels'] as const;
 
   let sys: UnitSystem;
@@ -118,16 +117,24 @@
   </div>
 
   <div class="flex flex-col gap-1">
-    <label class="font-medium" for="saw-cut-hour">Expected Saw Cutting Time</label>
+    <label class="font-medium" for="saw-cut-hour">Expected Saw Cutting Time (hours after placement)</label>
     <select
       id="saw-cut-hour"
       class="border rounded-lg p-2"
-      bind:value={$slabLayout.sawCutHour}>
-      <option value="" disabled selected>Select hour…</option>
-      {#each HOURS as h}
-        <option value={h.value}>{h.label}</option>
+      bind:value={$slabLayout.sawCutHoursAfter}>
+      <option value="" disabled selected>Select hours after placement…</option>
+      {#each SAW_CUT_HOUR_CHOICES as h}
+        {@const clock = clockAfterPlacement($projectInfo.date, $projectInfo.startHour, h)}
+        <option value={h}>+{h} {h === 1 ? 'hour' : 'hours'}{clock ? ` (${clock})` : ''}</option>
       {/each}
     </select>
+    <p class="text-xs text-gray-600">
+      Counted from the placement start time on the Project Info tab
+      {#if $projectInfo.startHour}({clockAfterPlacement($projectInfo.date, $projectInfo.startHour, 0)}){/if}.
+      The clock time shown is for reference and moves with the placement time; the hours after
+      placement are what the analysis uses. The Analysis tab reports the latest time the joint
+      can be cut before the slab is predicted to crack on its own.
+    </p>
   </div>
 
   <div class="flex flex-col gap-1">

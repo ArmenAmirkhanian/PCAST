@@ -107,7 +107,7 @@ export interface CreepModelParams {
 
 /** Per-hour input data required by the stress model */
 export interface HourlyInput {
-  /** Absolute hour index (e.g. 1–72) */
+  /** Hours after placement (= concrete age, h; 0 = placement) */
   hour: number;
   /** Elastic modulus at this hour (psi) from the hydration model */
   elasticModulus: number;
@@ -137,12 +137,12 @@ export interface StressModelInput {
    * Typically the concrete set time from the hydration model.
    */
   startHour: number;
-  /** Last hour to analyze (nf in VBA, default 72) */
+  /** Last hour to analyze, hours after placement (nf in VBA) */
   endHour?: number;
   slab: SlabProperties;
   /**
-   * Hour index (same 1-based grid as `hourlyInputs[].hour`, hour 1 = placement)
-   * at which the transverse saw-cut joint is created.
+   * Hours after placement (same count as `hourlyInputs[].hour`) at which the
+   * transverse saw-cut joint is created.
    *
    * For hours BEFORE this the panel is continuous — no joint and no free edge —
    * so it is modeled as an infinite slab: thermal actions are fully restrained

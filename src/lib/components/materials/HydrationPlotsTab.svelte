@@ -21,7 +21,7 @@
     height:        280,
     paper_bgcolor: 'white',
     plot_bgcolor:  'white',
-    xaxis:         { title: { text: 'Time (hr)' } }
+    xaxis:         { title: { text: 'Hours after placement' } }
   };
   const cfg = { displayModeBar: false, responsive: true };
 

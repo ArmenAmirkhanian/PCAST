@@ -44,15 +44,15 @@ describe('validateManualRows', () => {
     rows[3].airTempC = null;
     rows[9].windMps = null;
     const errs = validateManualRows(rows);
-    expect(errs).toContain('Air temperature is missing for hours 3–4.');
-    expect(errs).toContain('Wind speed is missing for hour 10.');
+    expect(errs).toContain('Air temperature is missing for hours 2–3 after placement.');
+    expect(errs).toContain('Wind speed is missing for hour 9 after placement.');
   });
 
   it('allows blank RH but flags implausible values', () => {
     const rows = full();
     rows[0].rhPct = null;
     expect(validateManualRows(rows)).toEqual([]);
-    expect(hoursMissingRh(rows)).toEqual([1]);
+    expect(hoursMissingRh(rows)).toEqual([0]);
     rows[1].rhPct = 140;
     rows[4].airTempC = 90; // °F typed into a °C table
     const errs = validateManualRows(rows);
@@ -67,10 +67,10 @@ describe('validateManualRows', () => {
 
 describe('parseManualCsv', () => {
   it('reads a US-unit block with a header and converts to SI', () => {
-    const csv = 'hour,temp_F,wind_mph,cloud,rh\n1,77,10,20,30\n2,86,5,0,15';
+    const csv = 'hour,temp_F,wind_mph,cloud,rh\n0,77,10,20,30\n1,86,5,0,15';
     const r = parseManualCsv(csv, true);
     expect(r.errors).toEqual([]);
-    expect(r.imported).toEqual([1, 2]);
+    expect(r.imported).toEqual([0, 1]);
     expect(r.rows[0]!.airTempC).toBeCloseTo(25, 6);
     expect(r.rows[0]!.windMps).toBeCloseTo(4.4704, 3);
     expect(r.rows[1]!.rhPct).toBe(15);
@@ -78,14 +78,14 @@ describe('parseManualCsv', () => {
   });
 
   it('reads tab-separated metric data pasted from a spreadsheet, RH optional', () => {
-    const r = parseManualCsv('5\t20.5\t3\t60\n6\t21\t3.5\t55\t', false);
+    const r = parseManualCsv('4\t20.5\t3\t60\n5\t21\t3.5\t55\t', false);
     expect(r.errors).toEqual([]);
     expect(r.rows[4]).toEqual({ airTempC: 20.5, windMps: 3, cloudPct: 60, rhPct: null });
   });
 
   it('reports bad lines and keeps the good ones', () => {
-    const r = parseManualCsv('1,20,3,50,40\n0,20,3,50,40\n2,abc,3,50,40\n3,20,3', false);
-    expect(r.imported).toEqual([1]);
+    const r = parseManualCsv('0,20,3,50,40\n72,20,3,50,40\n1,abc,3,50,40\n2,20,3', false);
+    expect(r.imported).toEqual([0]);
     expect(r.errors).toHaveLength(3);
   });
 

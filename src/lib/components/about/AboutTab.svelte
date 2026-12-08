@@ -32,6 +32,13 @@
       estimate cracking potential during the curing period.
     </p>
 
+    <p class="text-gray-700 leading-relaxed mt-2">
+      <strong>Who it is for:</strong> pavement designers, who use the full analysis to check a
+      mix, slab and joint layout, and construction and resident-engineer staff, who use the
+      Saw-Cut Window on the Analysis tab and the Construction Summary page of the report for the
+      latest safe saw-cut time, the saw-cut timing risk and the weather watch-outs for the pour.
+    </p>
+
     <p>
       The source code to this webapp can be found here: <a href="https://github.com/ArmenAmirkhanian/PCAST" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline">GitHub Repository</a>
     </p>

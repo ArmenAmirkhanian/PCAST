@@ -14,6 +14,7 @@
     bentzSeries,
     thermalGradientResults,
     stressResults,
+    sawCutWindow,
     stressParams,
     weatherSource,
     forecastMeta,
@@ -28,9 +29,10 @@
   import StaticMapView from '$lib/components/report/StaticMapView.svelte';
   import { projectLocation } from '$lib/stores/location';
   import { LOCATION_MODE_LABELS } from '$lib/location';
-  import { isPastLocalDate } from '$lib/utils/time';
+  import { isPastLocalDate, describeHour, clockAfterPlacement } from '$lib/utils/time';
+  import type { SawCutRisk } from '$lib/models/stress/sawcut';
   import { IDW_POWER } from '$lib/utils/idw';
-  import { isRainHour, rainPeriods, rainHourCount, type RainPeriod } from '$lib/utils/precip';
+  import { isRainHour, rainPeriods, rainHourCount, rainSpanLabel, type RainPeriod } from '$lib/utils/precip';
   import { WEATHER_SOURCE_LABELS } from '$lib/types';
   import { evaporationAssessment } from '$lib/stores/evaporation';
   import {
@@ -193,6 +195,7 @@
       bentz: get(bentzSeries),
       thermal: get(thermalGradientResults),
       stress: get(stressResults),
+      sawCutWindow: get(sawCutWindow),
       stressParams: { ...get(stressParams) },
       site: get(site),
       allPoints: ap ? [...ap] : [],
@@ -238,7 +241,7 @@
       projectInfo, projectDetails, projectLocation, materials, slabLayout, weatherStations, weatherSource,
       forecastMeta, weatherHourlyData, evaporationAssessment, thermalDisplayHours, chartImages,
       hydrationModelResults, maturityResultsStore, bentzSeries,
-      thermalGradientResults, stressResults, stressParams,
+      thermalGradientResults, stressResults, sawCutWindow, stressParams,
       unitSystem, site, allPoints
     ];
     const unsubs = stores.map((s) => s.subscribe(() => { isDirty = true; }));
@@ -321,7 +324,7 @@
   function thermalHours(): number[] {
     const res = snap.thermal?.results ?? [];
     return [...(snap.thermalHours ?? [])]
-      .filter((h) => h >= 1 && h <= res.length)
+      .filter((h) => h >= 0 && h < res.length)
       .sort((a, b) => a - b);
   }
 
@@ -342,7 +345,7 @@
     const res = snap.thermal?.results ?? [];
     if (!res.length) return [];
     return thermalTableHours().map((h) => {
-      const temps = res[h - 1].temps; // results[0] → hour 1
+      const temps = res[h].temps; // results[h] → h hours after placement
       const n = temps.length;
       const surfaceC = temps[0];
       const bottomC = temps[n - 1];
@@ -377,6 +380,18 @@
   })();
   // Saw-cut timing / natural-cracking verdict.
   $: crackCheck = snap.stress?.cracking ?? null;
+  $: sawWindow = snap.stress ? snap.sawCutWindow : null;
+
+  // ── Hours shown in the report ────────────────────────────────────────────
+  // Every hour is whole hours after placement; a quoted time adds the clock.
+  $: when = (hour: number) => describeHour(hour, snap.projectInfo.date, snap.projectInfo.startHour);
+  /** The planned saw-cut as entered on the Slab Layout tab. */
+  function formatSawCut(hoursAfter: number | ''): string {
+    if (hoursAfter === '') return 'Not specified';
+    const clock = clockAfterPlacement(snap.projectInfo.date, snap.projectInfo.startHour, hoursAfter);
+    return `+${hoursAfter} hours after placement${clock ? ` (${clock})` : ''}`;
+  }
+  const RISK_LABEL: Record<SawCutRisk, string> = { low: 'Low', moderate: 'Moderate', high: 'High' };
 
   // ── Section availability + dynamic page numbering ────────────────────────
   $: hasMaturity = (snap.maturity?.length ?? 0) > 0;
@@ -437,13 +452,6 @@
     return value.toFixed(dp);
   }
 
-  /** "h4–9, h20" — the wet spans, as the warnings quote them. */
-  function rainSpanLabel(spans: RainPeriod[]): string {
-    return spans
-      .map((p) => (p.endHour === p.startHour ? `h${p.startHour}` : `h${p.startHour}–${p.endHour}`))
-      .join(', ');
-  }
-
   /** Forecast issuance rendered in the project site's timezone. */
   const formatIssuance = (meta: { updateTime: string | null; timeZone: string }) => {
     if (!meta.updateTime) return 'unknown';
@@ -462,7 +470,7 @@
   // running page numbers and the table of contents.
   $: pageOrder = (() => {
     const o: string[] = [
-      'cover', 'disclaimer', 'provenance', 'acknowledgements', 'toc', 'projectInfo', 'materials',
+      'cover', 'disclaimer', 'provenance', 'acknowledgements', 'toc', 'projectInfo', 'summary', 'materials',
       'materialsCont', 'slabLayout', 'environment'
     ];
     if (hasWindCloud) o.push('environmentCharts');
@@ -484,6 +492,7 @@
       { title: 'Version and Calculation Provenance', page: pageNum.provenance, indent: false },
       { title: 'Acknowledgements', page: pageNum.acknowledgements, indent: false },
       { title: 'Project Information', page: pageNum.projectInfo, indent: false },
+      { title: 'Construction Summary', page: pageNum.summary, indent: false },
       { title: 'Materials', page: pageNum.materials, indent: false },
       { title: 'Slab Layout', page: pageNum.slabLayout, indent: false },
       { title: 'Environment', page: pageNum.environment, indent: false }
@@ -508,9 +517,9 @@
   })();
 
   // ── Offscreen Plotly chart capture ───────────────────────────────────────
-  // Maps hour 1 (blue) → hour 72 (red) across the thermal-gradient spectrum.
+  // Maps hour 0 (blue) → hour 71 (red) across the thermal-gradient spectrum.
   function hourColor(hour: number): string {
-    const t = (hour - 1) / 71;
+    const t = hour / 71;
     const hue = Math.round(240 * (1 - t));
     return `hsl(${hue}, 90%, 45%)`;
   }
@@ -627,8 +636,13 @@
     zeroline: false
   };
 
-  /** Saw-cut and first-crack markers, as the Stress tab draws them. */
-  function eventShapes(cutHour: number | undefined, crackHour: number | undefined, afterRelief: boolean) {
+  /** Saw-cut, first-crack and latest-safe-cut markers, as the Stress tab draws them. */
+  function eventShapes(
+    cutHour: number | undefined,
+    crackHour: number | undefined,
+    afterRelief: boolean,
+    latestSafeHour: number | undefined
+  ) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const shapes: any[] = [];
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -643,15 +657,19 @@
         font: { size: 12, color }, bgcolor: 'rgba(255,255,255,0.8)', xanchor: 'left'
       });
     };
-    if (typeof cutHour === 'number') mark(cutHour, '#2563eb', `saw-cut (h${cutHour})`, 1.03);
+    if (typeof cutHour === 'number') mark(cutHour, '#2563eb', `saw-cut (+${cutHour} h)`, 1.03);
     if (typeof crackHour === 'number') {
       mark(
         crackHour,
         '#b91c1c',
-        afterRelief ? `first crack (h${crackHour}, after joint)` : `first crack (h${crackHour})`,
+        afterRelief
+          ? `first crack (+${crackHour} h, after joint)`
+          : `first crack (+${crackHour} h)`,
         0.93
       );
     }
+    if (typeof latestSafeHour === 'number')
+      mark(latestSafeHour, '#d97706', `latest safe cut (+${latestSafeHour} h)`, 0.83);
     return { shapes, annotations };
   }
 
@@ -693,7 +711,7 @@
       next.doh = await capture(offDoh, dohTraces, {
         ...baseLayout,
         title: { text: 'Degree of Hydration vs Time', font: { size: 16 } },
-        xaxis: { title: { text: 'Time (hr)' } },
+        xaxis: { title: { text: 'Hours after placement' } },
         yaxis: { title: { text: 'Degree of Hydration (α)' }, range: [0, 1] },
         legend: { orientation: 'h', y: -0.2 }
       }, 1000, 360);
@@ -706,7 +724,7 @@
       }], {
         ...baseLayout,
         title: { text: 'Heat of Hydration Rate vs Time', font: { size: 16 } },
-        xaxis: { title: { text: 'Time (hr)' } },
+        xaxis: { title: { text: 'Hours after placement' } },
         yaxis: { title: { text: 'Heat Rate (J/g/hr)' } }
       }, 1000, 360);
 
@@ -731,7 +749,7 @@
       next.strength = await capture(offStrength, strengthTraces, {
         ...baseLayout,
         title: { text: 'Tensile Strength vs Time', font: { size: 16 } },
-        xaxis: { title: { text: 'Time (hr)' } },
+        xaxis: { title: { text: 'Hours after placement' } },
         yaxis: { title: { text: `Tensile strength (${strengthUnit})` } },
         showlegend: true,
         legend: { orientation: 'h', y: -0.2 },
@@ -758,13 +776,13 @@
       // The hours the Results tab is plotting, not a fixed set — read off the
       // snapshot so the printed figure matches the screen it came from.
       const hours = [...(snap.thermalHours ?? [])]
-        .filter((h) => h >= 1 && h <= res.length)
+        .filter((h) => h >= 0 && h < res.length)
         .sort((a, b) => a - b);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const traces: any[] = hours.map((h) => ({
-        x: res[h - 1].temps.map((t) => tempDisplay(t)),
+        x: res[h].temps.map((t) => tempDisplay(t)),
         y: depthsDisplay,
-        type: 'scatter', mode: 'lines', name: `Hour ${h}`,
+        type: 'scatter', mode: 'lines', name: `${h} h`,
         line: { color: hourColor(h) }
       }));
       next.thermal = await capture(offThermal, traces, {
@@ -772,7 +790,7 @@
         title: { text: 'Slab Temperature Gradient Over Time', font: { size: 16 } },
         xaxis: { title: { text: `Temperature (${tUnit})` } },
         yaxis: { title: { text: us ? 'Depth (in)' : 'Depth (mm)' }, autorange: 'reversed' },
-        legend: { title: { text: 'Hour' } }
+        legend: { title: { text: 'Hours after placement' } }
       }, 1000, 480);
     }
 
@@ -780,7 +798,7 @@
     if (snap.stress?.hourlyResults?.length) {
       const elastic = snap.stress.hourlyResults;
       const creep = snap.stress.creepResults;
-      const hours = elastic.map((r) => r.hour);
+      const hours = elastic.map((r) => r.hour); // hours after placement
       const sMap = new Map<number, number>();
       for (const r of snap.maturity ?? []) sMap.set(r.hour, r.strength);
 
@@ -799,7 +817,9 @@
         snap.stress.cracking?.naturalCrackHour ??
         snap.stress.cracking?.exceedanceHoursAfterRelief?.[0];
       const afterRelief = snap.stress.cracking?.naturalCrackHour === undefined;
-      const events = eventShapes(cutHour, crackHour, afterRelief);
+      const latestSafe =
+        snap.sawCutWindow?.status === 'window' ? snap.sawCutWindow.latestSafeHour : undefined;
+      const events = eventShapes(cutHour, crackHour, afterRelief, latestSafe);
 
       const elasticTotals = elastic.map((r) => toStress(r.totalStress));
       const creepTotals = creep.map((r) => toStress(r.creepTotalStress));
@@ -835,7 +855,7 @@
       next.stressDev = await capture(offStressDev, devTraces, {
         ...baseLayout,
         title: { text: 'Stress Development & Cracking Risk', font: { size: 16 } },
-        xaxis: { title: { text: 'Hour after placement' } },
+        xaxis: { title: { text: 'Hours after placement' } },
         yaxis: { title: { text: `Stress (${stressUnit}, tension +)` }, zeroline: true },
         legend: { orientation: 'h', y: -0.2 },
         ...rainLayout,
@@ -850,7 +870,7 @@
       ], {
         ...baseLayout,
         title: { text: 'Creep-Adjusted Extreme-Fiber Stress', font: { size: 16 } },
-        xaxis: { title: { text: 'Hour after placement' } },
+        xaxis: { title: { text: 'Hours after placement' } },
         yaxis: { title: { text: `Stress (${stressUnit}, tension +)` }, zeroline: true },
         legend: { orientation: 'h', y: -0.2 },
         ...rainLayout,
@@ -869,7 +889,7 @@
       ], {
         ...baseLayout,
         title: { text: 'Mode-I Stress Intensity Factor', font: { size: 16 } },
-        xaxis: { title: { text: 'Hour after placement' } },
+        xaxis: { title: { text: 'Hours after placement' } },
         yaxis: { title: { text: `Kᵢ (${kiUnit})` }, zeroline: true },
         legend: { orientation: 'h', y: -0.2 },
         ...rainLayout,
@@ -1225,6 +1245,171 @@
       <div class="page-number"><span class="page-stamp">{FOOTER_STAMP}</span><p>{pageNum.projectInfo}</p></div>
     </div>
 
+    <!-- Construction Summary: the one page for field and RE staff. Everything
+         on it is repeated, with its basis, in the sections that follow. -->
+    <div class="page">
+      <div class="page-content">
+        <h2 class="page-title">Construction Summary</h2>
+        <div class="title-rule"></div>
+        <p class="tbl-note">
+          Construction-critical results for field and resident-engineer staff. All times are hours
+          after the placement start time
+          ({formatDate(snap.projectInfo.date)}, {formatHour(snap.projectInfo.startHour)}); the clock
+          time is given for reference. The basis for each item is in the sections that follow.
+        </p>
+
+        <h3 class="section-subheading first-subheading">Saw-Cut Timing</h3>
+        {#if !snap.stress}
+          <p class="no-data-message">
+            The stress analysis has not been run, so saw-cut timing is not assessed. Run it on the
+            Analysis tab and update the report.
+          </p>
+        {:else}
+          {#if sawWindow?.risk}
+            <p class="risk-line">
+              Saw-cut timing risk:
+              <span class="risk-badge risk-{sawWindow.risk}">{RISK_LABEL[sawWindow.risk]}</span>
+            </p>
+          {/if}
+          <div class="info-grid">
+            <div class="info-row">
+              <span class="info-label">Planned saw-cut:</span>
+              <span class="info-value">{formatSawCut(snap.slabLayout.sawCutHoursAfter)}</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">Latest safe saw-cut:</span>
+              <span class="info-value">
+                {#if !sawWindow}
+                  Not available — re-run the stress analysis
+                {:else if sawWindow.status === 'window' && sawWindow.latestSafeHour !== undefined}
+                  <strong>{when(sawWindow.latestSafeHour)}</strong>
+                {:else if sawWindow.status === 'noCrackInWindow'}
+                  Not reached — no natural crack predicted through {when(sawWindow.lastHour)}
+                {:else if sawWindow.status === 'noFeasibleWindow'}
+                  <strong>None</strong> — the uncut slab is predicted to crack at final set
+                {:else}
+                  Not available — no tensile-strength history
+                {/if}
+              </span>
+            </div>
+            {#if sawWindow?.marginHours !== undefined}
+              <div class="info-row">
+                <span class="info-label">Margin:</span>
+                <span class="info-value">
+                  {#if sawWindow.marginHours >= 0}
+                    Planned cut is {sawWindow.marginHours} h before the latest safe time
+                  {:else}
+                    <strong>Planned cut is {-sawWindow.marginHours} h after the latest safe time</strong>
+                  {/if}
+                </span>
+              </div>
+            {/if}
+            {#if crackCheck}
+              <div class="info-row">
+                <span class="info-label">Natural-cracking check:</span>
+                <span class="info-value">
+                  {#if crackCheck.verdict === 'crackedBeforeSawCut'}
+                    <strong>Cracks before the planned cut</strong>, at
+                    {crackCheck.naturalCrackHour !== undefined ? when(crackCheck.naturalCrackHour) : '—'}
+                  {:else if crackCheck.verdict === 'ok'}
+                    No crack before the planned cut (peak
+                    {fmtFixed((crackCheck.preCutPeakRatio ?? 0) * 100, 0)}% of tensile strength)
+                  {:else if crackCheck.verdict === 'noStrengthData'}
+                    Not performed — no tensile-strength history
+                  {:else}
+                    Not applicable — no saw-cut time set
+                  {/if}
+                </span>
+              </div>
+            {/if}
+            {#if crackCheck?.exceedanceHoursAfterRelief.length}
+              <div class="info-row">
+                <span class="info-label">After the cut:</span>
+                <span class="info-value">
+                  Further cracking expected from {when(crackCheck.exceedanceHoursAfterRelief[0])}
+                </span>
+              </div>
+            {/if}
+          </div>
+          <p class="tbl-note">
+            The latest safe saw-cut is one hour before the slab is predicted to crack if it is never
+            cut; no other safety margin is applied. The earliest saw-cut time (sawing without
+            raveling) is not modeled and should be judged in the field.
+            {#if sawWindow}
+              Risk rating: High if the cut is planned later than the latest safe time; Moderate if
+              less than {sawWindow.lowRiskMinMarginHours} h earlier; Low if
+              {sawWindow.lowRiskMinMarginHours} h or more earlier, or if no natural crack is
+              predicted in the analysis window. It rates saw-cut timing only.
+            {/if}
+          </p>
+        {/if}
+
+        <h3 class="section-subheading">Weather Watch-Outs</h3>
+        <div class="info-grid">
+          <div class="info-row">
+            <span class="info-label">Plastic-shrinkage evaporation:</span>
+            <span class="info-value">
+              {#if !snap.evaporation || snap.evaporation.peakRateKg === null}
+                Not evaluated
+              {:else}
+                Peak {evapDisplay(snap.evaporation.peakRateKg).toFixed(evapDp)} {evapUnit}
+                {#if snap.evaporation.peakHour !== null}at {when(snap.evaporation.peakHour)}{/if} —
+                {#if snap.evaporation.highHours.length}
+                  <strong>at or above the ACI 305R limit</strong>; protect the fresh surface
+                {:else if snap.evaporation.cautionHours.length}
+                  above the low-bleed-mix threshold
+                {:else}
+                  below the ACI 305R thresholds
+                {/if}
+              {/if}
+            </span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Rain forecast:</span>
+            <span class="info-value">
+              {#if reportRain.length}
+                <strong>{rainSpanLabel(reportRain)}</strong> — results not reliable from the first
+                wet hour
+              {:else if isForecastReport}
+                None forecast
+              {:else}
+                Not assessed (climate normals carry no precipitation)
+              {/if}
+            </span>
+          </div>
+        </div>
+
+        <h3 class="section-subheading">Mix and Slab</h3>
+        <div class="info-grid">
+          <div class="info-row">
+            <span class="info-label">Concrete temperature at placement:</span>
+            <span class="info-value">{formatTemp(snap.projectInfo.deliveryTempF)}</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Cement / SCM:</span>
+            <span class="info-value">{formatValue(snap.materials.cementType)} / {formatValue(snap.materials.scm)}</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">w/cm:</span>
+            <span class="info-value">{formatWaterCementRatio(snap.materials.waterCementRatio)}</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Curing:</span>
+            <span class="info-value">{formatCuring(snap.materials.curing)}</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Slab thickness / joint spacing:</span>
+            <span class="info-value">{formatThickness(snap.slabLayout.thickness)} / {formatJointSpacing(snap.slabLayout.jointSpacing)}</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Base type:</span>
+            <span class="info-value">{formatValue(snap.slabLayout.baseType)}</span>
+          </div>
+        </div>
+      </div>
+      <div class="page-number"><span class="page-stamp">{FOOTER_STAMP}</span><p>{pageNum.summary}</p></div>
+    </div>
+
     <!-- Materials -->
     <div class="page">
       <div class="page-content">
@@ -1365,7 +1550,7 @@
           </div>
           <div class="info-row">
             <span class="info-label">Expected Saw Cutting Time:</span>
-            <span class="info-value">{formatHour(snap.slabLayout.sawCutHour)}</span>
+            <span class="info-value">{formatSawCut(snap.slabLayout.sawCutHoursAfter)}</span>
           </div>
           <div class="info-row">
             <span class="info-label">Joint Type:</span>
@@ -1404,7 +1589,7 @@
             <p>
               <span class="env-label">Start date:</span>
               <span class="env-value">{formatDate(snap.projectInfo.date)}</span>
-              <span class="env-label">at hour</span>
+              <span class="env-label">at</span>
               <span class="env-value">{formatHour(snap.projectInfo.startHour)}</span>
             </p>
             <p>
@@ -1576,8 +1761,8 @@
           {:else}
             <p class="env-caveat">
               <strong>
-                Peak rate {evapDisplay(ev.peakRateKg).toFixed(evapDp)} {evapUnit} at hour
-                {ev.peakHour}.
+                Peak rate {evapDisplay(ev.peakRateKg).toFixed(evapDp)} {evapUnit} at
+                {ev.peakHour !== null ? when(ev.peakHour) : '—'}.
                 {#if ev.highHours.length}
                   At or above the ACI 305R limit of {evapDisplay(EVAP_LIMIT_KG).toFixed(evapDp)}
                   {evapUnit} in {hourSpanLabel(ev.highHours)}: protect the fresh surface or
@@ -1593,7 +1778,7 @@
             <table class="data-table compact">
               <thead>
                 <tr>
-                  <th>Hour</th>
+                  <th>Hours after placement</th>
                   <th class="num">Air temp ({tUnit})</th>
                   <th class="num">RH (%)</th>
                   <th class="num">Wind ({windUnit})</th>
@@ -1694,7 +1879,7 @@
           <table class="data-table">
             <thead>
               <tr>
-                <th>Hour</th>
+                <th>Hours after placement</th>
                 <th class="num">Equiv. Age (hr)</th>
                 <th class="num">Hydration (α)</th>
                 <th class="num">Heat Rate (J/g/hr)</th>
@@ -1763,7 +1948,7 @@
           <table class="data-table">
             <thead>
               <tr>
-                <th>Hour</th>
+                <th>Hours after placement</th>
                 <th class="num">Surface ({tUnit})</th>
                 <th class="num">Mid-depth ({tUnit})</th>
                 <th class="num">Bottom ({tUnit})</th>
@@ -1840,7 +2025,7 @@
                has no rainfall term, so nothing below it survives a wet slab. -->
           {#if reportRain.length}
             <p class="callout callout-warn">
-              <strong>Rain is forecast from hour {reportRain[0].startHour} — results are not
+              <strong>Rain is forecast from {when(reportRain[0].startHour)} — results are not
               reliable from that hour onward.</strong>
               The thermal model has no rainfall term: it cannot reproduce evaporative cooling from a
               wetted surface, the latent-heat sink of standing water, or the loss of incoming solar
@@ -1853,7 +2038,7 @@
           {/if}
           {#if peakTensile}
             <p class="callout">
-              Peak creep-adjusted tensile demand: <strong>{fmtFixed(toStress(peakTensile.value), 1)} {stressUnit}</strong> at hour <strong>{peakTensile.hour}</strong>.
+              Peak creep-adjusted tensile demand: <strong>{fmtFixed(toStress(peakTensile.value), 1)} {stressUnit}</strong> at <strong>{when(peakTensile.hour)}</strong>.
             </p>
           {/if}
           {#if crackCheck}
@@ -1861,13 +2046,13 @@
               <p class="callout">
                 <strong>Saw-cut timing inadequate.</strong> The creep-adjusted tensile demand reaches the tensile strength
                 ({fmtFixed(toStress(crackCheck.crackDemand ?? 0), 1)} vs {fmtFixed(toStress(crackCheck.crackStrength ?? 0), 1)} {stressUnit})
-                at hour <strong>{crackCheck.naturalCrackHour}</strong>{#if crackCheck.sawCutHour !== undefined}, {crackCheck.sawCutHour - (crackCheck.naturalCrackHour ?? 0)} hour(s) before the planned saw-cut at hour {crackCheck.sawCutHour}{/if}.
+                at <strong>{crackCheck.naturalCrackHour !== undefined ? when(crackCheck.naturalCrackHour) : '—'}</strong>{#if crackCheck.sawCutHour !== undefined}, {crackCheck.sawCutHour - (crackCheck.naturalCrackHour ?? 0)} hour(s) before the planned saw-cut at {when(crackCheck.sawCutHour)}{/if}.
                 An uncontrolled transverse crack is predicted at that hour; from there the slab is analyzed as a cracked, finite panel rather than a continuous infinite slab.
               </p>
             {:else if crackCheck.verdict === 'ok'}
               <p class="callout">
-                <strong>Saw-cut timing adequate.</strong> No natural cracking is predicted before the saw-cut at hour {crackCheck.sawCutHour}; the slab reaches at most
-                {fmtFixed((crackCheck.preCutPeakRatio ?? 0) * 100, 0)}% of its tensile strength while continuous (hour {crackCheck.preCutPeakRatioHour}).
+                <strong>Saw-cut timing adequate.</strong> No natural cracking is predicted before the saw-cut at {crackCheck.sawCutHour !== undefined ? when(crackCheck.sawCutHour) : '—'}; the slab reaches at most
+                {fmtFixed((crackCheck.preCutPeakRatio ?? 0) * 100, 0)}% of its tensile strength while continuous (at {crackCheck.preCutPeakRatioHour !== undefined ? when(crackCheck.preCutPeakRatioHour) : '—'}).
               </p>
             {:else if crackCheck.verdict === 'noStrengthData'}
               <p class="callout">
@@ -1884,7 +2069,7 @@
               <p class="callout">
                 <strong>Further cracking expected.</strong> Demand still reaches the tensile strength
                 at {crackCheck.exceedanceHoursAfterRelief.length} hour(s) after the joint or crack
-                relieved the slab (first: hour {crackCheck.exceedanceHoursAfterRelief[0]}). The model
+                relieved the slab (first: {when(crackCheck.exceedanceHoursAfterRelief[0])}). The model
                 forms one crack and does not subdivide the panel further.
               </p>
             {/if}
@@ -1901,7 +2086,7 @@
               </p>
               {#if firstCrackHour !== undefined}
                 <p class="chart-caption">
-                  The red dashed line marks the first crack at hour <strong>{firstCrackHour}</strong> —
+                  The red dashed line marks the first crack at <strong>{when(firstCrackHour)}</strong> —
                   {#if firstCrackAfterRelief}
                     the first hour the creep-adjusted demand reaches the tensile strength after the
                     joint or crack had already relieved the slab, which is where the next crack would
@@ -1910,7 +2095,8 @@
                     the hour the creep-adjusted demand first reached the tensile strength while the
                     slab was still continuous, breaking it.
                   {/if}
-                  The blue dashed line, where shown, is the planned saw-cut.
+                  The blue dashed line, where shown, is the planned saw-cut; the orange dashed line
+                  is the latest safe saw-cut time.
                 </p>
               {/if}
               {#if elasticStressHidden}
@@ -1967,11 +2153,11 @@
         <div class="page-content">
           <h2 class="page-title">Stress Analysis — Hourly Results</h2>
           <div class="title-rule"></div>
-          <p class="tbl-note">Sampled at 6-hour intervals. ΔT*<sub>c</sub> and ΔT*<sub>g</sub> are the pseudo-temperatures applied to the elastic analysis after the B⁻¹ creep transformation, not the raw thermal differences.</p>
+          <p class="tbl-note">Sampled every 6 hours after placement. ΔT*<sub>c</sub> and ΔT*<sub>g</sub> are the pseudo-temperatures applied to the elastic analysis after the B⁻¹ creep transformation, not the raw thermal differences.</p>
           <table class="data-table compact">
             <thead>
               <tr>
-                <th>Hour</th>
+                <th>Hours after placement</th>
                 <th class="num">E (psi)</th>
                 <th class="num">ΔT*<sub>c</sub> ({tUnit})</th>
                 <th class="num">ΔT*<sub>g</sub> ({tUnit})</th>
@@ -2033,7 +2219,7 @@
           {#if pageIdx === 0}
             <p class="tbl-note">
               The 72-hour series driving the thermal, maturity and stress analyses, as loaded on the
-              Environment tab. Hour 1 is the placement hour. Source:
+              Environment tab. Hours are counted from placement (0 = placement hour). Source:
               {#if isForecastReport}
                 NOAA/NWS gridded 72-hour forecast{#if snap.forecastMeta}, grid
                   {snap.forecastMeta.gridId}
@@ -2058,7 +2244,7 @@
             <table class="data-table compact">
               <thead>
                 <tr>
-                  <th>Hour</th>
+                  <th>Hours after placement</th>
                   <th>Date / time</th>
                   <th class="num">Air temp ({tUnit})</th>
                   <th class="num">Wind ({windUnit})</th>
@@ -2075,7 +2261,7 @@
                 {#each rows as row (row.offsetHr)}
                   {@const wet = isForecastReport && isRainHour(row)}
                   <tr class:wet-row={wet}>
-                    <td class="mono">{row.offsetHr + 1}</td>
+                    <td class="mono">{row.offsetHr}</td>
                     <td class="mono">{weatherStamp(row)}</td>
                     <td class="mono num">{fmtOrDash(tempDisplay(row.airTempC), 1)}</td>
                     <td class="mono num">{fmtOrDash(windDisplay(row.windMps), 1)}</td>
@@ -2099,8 +2285,8 @@
                 <p class="tbl-note">
                   Shaded rows are hours the forecast treats as wet (probability ≥ 50% or more than
                   0.5 mm of accumulation): {rainSpanLabel(reportRain)}. The thermal model has no
-                  rainfall term, so results from hour {reportRain[0].startHour} onward are not
-                  reliable.
+                  rainfall term, so results from {reportRain[0].startHour} h after placement onward
+                  are not reliable.
                 </p>
               {/if}
               {#if isForecastReport && snap.forecastMeta && snap.forecastMeta.estimatedLeadingHours > 0}
@@ -2667,6 +2853,37 @@
     width: 100%;
     height: auto;
     display: block;
+  }
+
+  /* ---- Construction Summary: saw-cut timing risk badge ---- */
+  .risk-line {
+    font-family: Calibri, sans-serif;
+    font-size: 13pt;
+    font-weight: 700;
+    margin: 4pt 0 10pt 0;
+  }
+
+  .risk-badge {
+    display: inline-block;
+    padding: 2pt 10pt;
+    border-radius: 10pt;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .risk-low {
+    background-color: #16a34a;
+    color: #ffffff;
+  }
+
+  .risk-moderate {
+    background-color: #fbbf24;
+    color: #451a03;
+  }
+
+  .risk-high {
+    background-color: #dc2626;
+    color: #ffffff;
   }
 
   /* ---- Project Information section ---- */

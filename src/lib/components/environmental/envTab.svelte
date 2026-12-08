@@ -704,7 +704,7 @@
       margin: { t: 40, r: 12, b: 50, l: 55 },
       height: 320,
       hovermode: 'x unified',
-      xaxis: { title: 'Offset hour (0–71)', dtick: 6, tick0: 0 }
+      xaxis: { title: 'Hours after placement (0–71)', dtick: 6, tick0: 0 }
     };
 
     // Layout overrides for PDF capture: legend below chart, larger fonts
@@ -713,7 +713,7 @@
       height: 540,
       hovermode: 'x unified',
       xaxis: {
-        title: { text: 'Offset hour (0–71)', font: { size: 16 } },
+        title: { text: 'Hours after placement (0–71)', font: { size: 16 } },
         tickfont: { size: 14 },
         dtick: 6,
         tick0: 0
@@ -1384,8 +1384,8 @@ issued value and flagged as estimated.`;
       {#if forecastRain.length}
         <div class="rounded border border-sky-300 bg-sky-50 px-3 py-2 text-sm text-sky-900">
           <p class="font-semibold">
-            Rain forecast in {rainHourCount(forecastRain)} of the 72 hours — from hour
-            {forecastRain[0].startHour} after placement.
+            Rain forecast in {rainHourCount(forecastRain)} of the 72 hours — from
+            {forecastRain[0].startHour} h after placement.
           </p>
           <p class="mt-1 text-xs">
             The thermal model has no rainfall term, so it cannot reproduce the surface cooling a
@@ -1427,8 +1427,8 @@ issued value and flagged as estimated.`;
                   ? 'border border-amber-300 bg-amber-50 text-amber-900'
                   : 'border border-green-300 bg-green-50 text-green-900'}">
               <p class="font-medium">
-                Peak evaporation rate {evapDisplay(evap.peakRateKg).toFixed(evapDp)} {evapUnit} at hour
-                {evap.peakHour}.
+                Peak evaporation rate {evapDisplay(evap.peakRateKg).toFixed(evapDp)} {evapUnit} at
+                {evap.peakHour} h after placement.
                 {#if evap.highHours.length}
                   At or above the ACI 305R limit of {evapDisplay(EVAP_LIMIT_KG).toFixed(evapDp)}
                   {evapUnit} in {hourSpanLabel(evap.highHours)}: plan to protect the fresh surface
@@ -1466,7 +1466,7 @@ issued value and flagged as estimated.`;
               <table class="min-w-full text-left text-xs">
                 <thead class="text-gray-600">
                   <tr>
-                    <th class="px-2 py-1">Hour</th>
+                    <th class="px-2 py-1">Hours after placement</th>
                     <th class="px-2 py-1">Air ({tempUnit})</th>
                     <th class="px-2 py-1">RH (%)</th>
                     <th class="px-2 py-1">Wind ({windUnit})</th>
@@ -1735,7 +1735,7 @@ issued value and flagged as estimated.`;
                       {station.name ?? 'Station'}{station.ghcnId ? ` (${station.ghcnId})` : ''}
                     </p>
                     <p class="text-sm text-gray-600">
-                      Offset span: 0–71 hrs{station.kind === 'station'
+                      Span: 0–71 h after placement{station.kind === 'station'
                         ? ` · Distance ${distDisplay(station.distanceKm).toFixed(1)} ${distUnit} · IDW weight ${((station.weight ?? 0) * 100).toFixed(1)}%`
                         : ''}
                     </p>
@@ -1748,7 +1748,7 @@ issued value and flagged as estimated.`;
                   <table class="min-w-full text-left text-xs">
                     <thead class="text-gray-600">
                       <tr>
-                        <th class="px-2 py-1">Offset hr</th>
+                        <th class="px-2 py-1">Hours after placement</th>
                         <th class="px-2 py-1">Month-Day Hr</th>
                         <th class="px-2 py-1">
                           {$weatherSource === 'forecast' ? 'Temp' : 'HLY Temp'} ({tempUnit})

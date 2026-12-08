@@ -55,9 +55,10 @@
   // in the literature); under US units the BTU/lb equivalent is shown for reference.
   const BTULB_PER_JKG = 1 / 2326;
 
-  // Hours 1–72 available for display. The selection lives in a store so the PDF
-  // report plots the same curves shown here.
-  const ALL_HOURS = Array.from({ length: 72 }, (_, i) => i + 1);
+  // Hours 0–71 after placement available for display (results[h] is h hours
+  // after placement). The selection lives in a store so the PDF report plots
+  // the same curves shown here.
+  const ALL_HOURS = Array.from({ length: 72 }, (_, i) => i);
   $: selectedHours = new Set<number>($thermalDisplayHours);
   const setSelectedHours = (next: Set<number>) =>
     thermalDisplayHours.set([...next].sort((a, b) => a - b));
@@ -194,9 +195,9 @@
     }
   }
 
-  // Maps hour 1 (blue) → hour 72 (red) through the standard thermal-gradient spectrum
+  // Maps hour 0 (blue) → hour 71 (red) through the standard thermal-gradient spectrum
   function hourColor(hour: number): string {
-    const t   = (hour - 1) / 71;          // 0 at hour 1, 1 at hour 72
+    const t   = hour / 71;                // 0 at placement, 1 at the last hour
     const hue = Math.round(240 * (1 - t)); // 240 = blue, 0 = red
     return `hsl(${hue}, 90%, 45%)`;
   }
@@ -217,7 +218,7 @@
 
     const traces: PlotData[] = [];
     for (let i = 0; i < results.results.length; i++) {
-      const label = i + 1; // results[0] → "Hour 1", results[71] → "Hour 72"
+      const label = i; // results[i] is i hours after placement
       if (!selectedHours.has(label)) continue;
       const row   = results.results[i];
       const temps = sys === 'us'
@@ -227,11 +228,11 @@
         x:             temps,
         y:             depthsDisplay,
         mode:          'lines',
-        name:          `Hour ${label}`,
+        name:          `${label} h`,
         line:          { color: hourColor(label) },
         hovertemplate: sys === 'us'
-          ? `%{x:.1f}°F at %{y:.2f} in<extra>Hour ${label}</extra>`
-          : `%{x:.1f}°C at %{y:.0f} mm<extra>Hour ${label}</extra>`
+          ? `%{x:.1f}°F at %{y:.2f} in<extra>${label} h after placement</extra>`
+          : `%{x:.1f}°C at %{y:.0f} mm<extra>${label} h after placement</extra>`
       } as PlotData);
     }
     return traces;
@@ -258,7 +259,7 @@
         tickfont:  { size: 12 },
         autorange: 'reversed'
       },
-      legend:    { title: { text: 'Hour' } },
+      legend:    { title: { text: 'Hours after placement' } },
       height:    500,
       margin:    { t: 55, r: 20, b: 70, l: 80 },
       hovermode: 'closest'
@@ -363,7 +364,7 @@
   <!-- Hour selector -->
   <div class="rounded-lg border bg-white p-4 shadow-sm">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-      <h3 class="text-lg font-semibold">Hours to Display</h3>
+      <h3 class="text-lg font-semibold">Hours After Placement to Display</h3>
       <div class="flex flex-wrap gap-2">
         <button
           class="rounded border px-2 py-1 text-xs hover:bg-gray-50"

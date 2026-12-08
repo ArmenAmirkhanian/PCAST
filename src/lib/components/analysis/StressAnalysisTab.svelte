@@ -12,13 +12,14 @@
     updateStressParams,
     DEFAULT_STRESS_PARAMS,
     stressResults,
+    sawCutWindow,
     weatherHourlyData
   } from '$lib/stores/form';
   import { unitSystem } from '$lib/stores/units';
   import {
     effectiveKValue, mrFromCbr, AASHTO_CBR_LIMIT, type SubgradeInputMode
   } from '$lib/models/stress/subgrade';
-  import { rainPeriods, rainHourCount } from '$lib/utils/precip';
+  import { rainPeriods, rainHourCount, rainSpanLabel } from '$lib/utils/precip';
   import { evaporationAssessment } from '$lib/stores/evaporation';
   import { EVAP_LIMIT_KG, EVAP_CAUTION_KG, KG_M2_H_TO_LB_FT2_H, hourSpanLabel } from '$lib/utils/evaporation';
   import WeatherSourceBadge from '$lib/components/ui/WeatherSourceBadge.svelte';
@@ -39,7 +40,8 @@
   import { runStressModel } from '$lib/models/stress/run';
   import { buildStressInput } from '$lib/models/stress/inputs';
   import type { CreepModel } from '$lib/models/stress/types';
-  import { sawCutModelHour } from '$lib/utils/time';
+  import { sawCutHour, describeHour } from '$lib/utils/time';
+  import { assessSawCutWindow, type SawCutRisk } from '$lib/models/stress/sawcut';
   import {
     resolveCementSystem,
     getSetTimeHours,
@@ -259,17 +261,20 @@
     return maxAlpha > 0 ? maxAlpha : 0.87;
   }
 
-  // Saw-cut clock time (Slab Layout tab) → stress-model hour index, using the
-  // placement clock from Project Info. Drives the infinite-slab → jointed regime
-  // switch; undefined when either time is unset (joint then active throughout).
-  $: sawCutHourIndex = sawCutModelHour($slabLayout.sawCutHour, $projectInfo.startHour);
+  // Saw-cut (Slab Layout tab, whole hours after placement) → stress-model hour
+  // index. Drives the infinite-slab → jointed regime switch; undefined when
+  // unset (joint then active throughout).
+  $: sawCutHourIndex = sawCutHour($slabLayout.sawCutHoursAfter);
+
+  // ── Hours shown to the user ──────────────────────────────────────────────
+  // Every hour is whole hours after placement; a quoted time adds the clock.
+  $: when = (hour: number) => describeHour(hour, $projectInfo.date, $projectInfo.startHour);
 
   function buildArgs() {
     const p = $stressParams;
     return {
       startHour: setHour,
-      endHour: 72,
-      slab: {
+            slab: {
         thicknessIn: $slabLayout.thickness as number,
         jointSpacingFt: $slabLayout.jointSpacing as number,
         poissonRatio: p.poissonRatio,
@@ -320,6 +325,7 @@
       }
       const out = runStressModel(input);
       stressResults.set(out);
+      sawCutWindow.set(assessSawCutWindow(input));
       hasRun = true;
       await tick();
       await renderCharts();
@@ -408,6 +414,7 @@
     const annotations: Partial<Annotations>[] = [];
     const cut = $stressResults?.cracking?.sawCutHour;
     const crack = firstCrackHour;
+    const latest = $sawCutWindow?.latestSafeHour;
     const mark = (hour: number, color: string, text: string, yAnchor: number) => {
       shapes.push({
         type: 'line',
@@ -429,14 +436,18 @@
         xanchor: 'left'
       });
     };
-    if (typeof cut === 'number') mark(cut, '#2563eb', `saw-cut (h${cut})`, 1.02);
+    if (typeof cut === 'number') mark(cut, '#2563eb', `saw-cut (+${cut} h)`, 1.02);
     if (typeof crack === 'number')
       mark(
         crack,
         '#b91c1c',
-        firstCrackAfterRelief ? `first crack (h${crack}, after joint)` : `first crack (h${crack})`,
+        firstCrackAfterRelief
+          ? `first crack (+${crack} h, after joint)`
+          : `first crack (+${crack} h)`,
         0.94
       );
+    if (typeof latest === 'number' && $sawCutWindow?.status === 'window')
+      mark(latest, '#d97706', `latest safe cut (+${latest} h)`, 0.86);
     return { shapes, annotations };
   }
 
@@ -520,7 +531,7 @@
     lastRenderedRain = rainKey;
     const elastic = $stressResults.hourlyResults;
     const creep = $stressResults.creepResults;
-    const hours = elastic.map((r) => r.hour);
+    const hours = elastic.map((r) => r.hour); // hours after placement
     const sMap = strengthByHour();
 
     // ── Chart 1: stress development & cracking risk ──────────────────────
@@ -581,7 +592,7 @@
         {
           ...baseLayout,
           title: { text: 'Stress Development & Cracking Risk', font: { size: 15 } },
-          xaxis: { title: { text: 'Hour after placement' } },
+          xaxis: { title: { text: 'Hours after placement' } },
           yaxis: { title: { text: `Stress (${stressUnit}, tension +)` }, zeroline: true },
           ...rainLayout,
           shapes,
@@ -615,7 +626,7 @@
         {
           ...baseLayout,
           title: { text: 'Creep-Adjusted Extreme-Fiber Stress', font: { size: 15 } },
-          xaxis: { title: { text: 'Hour after placement' } },
+          xaxis: { title: { text: 'Hours after placement' } },
           yaxis: { title: { text: `Stress (${stressUnit}, tension +)` }, zeroline: true },
           ...rainLayout,
           ...eventShapes()
@@ -653,7 +664,7 @@
         {
           ...baseLayout,
           title: { text: 'Mode-I Stress Intensity Factor', font: { size: 15 } },
-          xaxis: { title: { text: 'Hour after placement' } },
+          xaxis: { title: { text: 'Hours after placement' } },
           yaxis: { title: { text: `Kᵢ (${kiUnit})` }, zeroline: true },
           ...rainLayout,
           ...eventShapes()
@@ -714,7 +725,7 @@
       ].join(',');
     });
     const header = [
-      'hour',
+      'hours_after_placement',
       'E_psi',
       `pseudoUniformDT_${tUnit}`,
       `pseudoGradientDT_${tUnit}`,
@@ -755,6 +766,12 @@
   // ── Saw-cut timing verdict ─────────────────────────────────────────────
   $: cracking = $stressResults?.cracking ?? null;
   $: lastHour = $stressResults?.hourlyResults?.at(-1)?.hour ?? null;
+  const riskLabel: Record<SawCutRisk, string> = { low: 'Low', moderate: 'Moderate', high: 'High' };
+  const riskClass: Record<SawCutRisk, string> = {
+    low: 'bg-green-600 text-white',
+    moderate: 'bg-amber-400 text-amber-950',
+    high: 'bg-red-600 text-white'
+  };
   // Regime label for the hourly table.
   const regimeLabel: Record<string, string> = {
     continuous: 'continuous',
@@ -796,15 +813,16 @@
       and joint spacing ({fmt(($slabLayout.jointSpacing as number) || 0, 1)} ft) are taken from the
       Slab Layout tab.
       {#if sawCutHourIndex !== undefined}
-        The slab is modeled as continuous (infinite, fully restrained) until the saw-cut
-        (clock {$slabLayout.sawCutHour}) at <strong>hour {sawCutHourIndex}</strong>, then jointed —
+        The slab is modeled as continuous (infinite, fully restrained) until the saw-cut at
+        <strong>{when(sawCutHourIndex)}</strong>, then jointed —
         joint spacing only affects the result once the joint exists. If the creep-adjusted tensile
         demand reaches the maturity-based tensile strength first, the slab cracks naturally at that
         hour and is analyzed as a cracked (finite) panel from then on.
       {:else}
-        Set the placement time (Project Info) and saw-cut time (Slab Layout) to model the
-        continuous-until-cut behavior; otherwise the joint is treated as active throughout.
+        Set the saw-cut time (Slab Layout) to model the continuous-until-cut behavior; otherwise
+        the joint is treated as active throughout.
       {/if}
+      All times on this tab are hours after the placement start time on the Project Info tab.
     </p>
     <h4 class="mb-2 text-sm font-semibold text-gray-700">Project inputs — set these for your project</h4>
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -1191,8 +1209,8 @@
     {#if rainSpans.length}
       <div class="rounded-lg border-2 border-sky-400 bg-sky-50 p-4 text-sm text-sky-900">
         <p class="font-semibold">
-          Rain is forecast from hour {rainStartHour} — results are not reliable from that hour
-          onward.
+          Rain is forecast from {rainStartHour !== null ? when(rainStartHour) : ''} — results are
+          not reliable from that hour onward.
         </p>
         <p class="mt-1">
           The thermal model has no rainfall term: it cannot reproduce evaporative cooling from a
@@ -1206,9 +1224,7 @@
           {rainHourCount(rainSpans)} forecast hour{rainHourCount(rainSpans) === 1 ? '' : 's'}
           {rainHourCount(rainSpans) === 1 ? 'is' : 'are'} wet, in
           {rainSpans.length} period{rainSpans.length === 1 ? '' : 's'}:
-          {#each rainSpans as p, i}{i > 0 ? ', ' : ''}h{p.startHour}{p.endHour !== p.startHour
-              ? `–${p.endHour}`
-              : ''}{/each}. These are hatched on the charts below. Treat the saw-cut verdict as
+          {rainSpanLabel(rainSpans)}. These are hatched on the charts below. Treat the saw-cut verdict as
           indicative only, and re-run once the forecast is dry or the weather has passed.
         </p>
       </div>
@@ -1227,8 +1243,8 @@
           ? 'border-red-300 bg-red-50 text-red-900'
           : 'border-amber-300 bg-amber-50 text-amber-900'}">
         <p class="font-semibold">
-          Plastic-shrinkage risk: evaporation peaks at {evFmt(ev.peakRateKg ?? 0)} (hour
-          {ev.peakHour}).
+          Plastic-shrinkage risk: evaporation peaks at {evFmt(ev.peakRateKg ?? 0)}
+          ({ev.peakHour !== null ? when(ev.peakHour) : '—'}).
         </p>
         <p class="mt-1">
           {#if ev.highHours.length}
@@ -1250,8 +1266,87 @@
         <p class="text-sm">
           Peak creep-adjusted tensile demand:
           <strong>{fmt(toStress(peak.value), 1)} {stressUnit}</strong>
-          at hour <strong>{peak.hour}</strong>.
+          at <strong>{when(peak.hour)}</strong>.
         </p>
+      </div>
+    {/if}
+
+    <!-- Saw-cut window: the latest time the joint can be cut, and how the
+         planned cut compares (see $lib/models/stress/sawcut.ts). -->
+    {#if $sawCutWindow}
+      {@const w = $sawCutWindow}
+      <div class="rounded-lg border-2 border-gray-300 bg-white p-4 shadow-sm">
+        <div class="flex flex-wrap items-center gap-3">
+          <h3 class="text-lg font-semibold">Saw-Cut Window</h3>
+          {#if w.risk}
+            <span class="rounded-full px-3 py-0.5 text-sm font-bold {riskClass[w.risk]}">
+              Saw-cut timing risk: {riskLabel[w.risk]}
+            </span>
+          {/if}
+        </div>
+        <dl class="mt-3 grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-[max-content_1fr]">
+          <dt class="font-medium text-gray-600">Latest safe saw-cut</dt>
+          <dd>
+            {#if w.status === 'window' && w.latestSafeHour !== undefined}
+              <strong>{when(w.latestSafeHour)}</strong>
+            {:else if w.status === 'noCrackInWindow'}
+              <strong>Not reached</strong> — no natural crack predicted through {when(w.lastHour)}
+            {:else if w.status === 'noFeasibleWindow'}
+              <strong class="text-red-700">None</strong> — the uncut slab cracks at final set
+            {:else}
+              <strong>Not available</strong> — no tensile-strength history
+            {/if}
+          </dd>
+          <dt class="font-medium text-gray-600">Planned saw-cut</dt>
+          <dd>{w.plannedHour !== undefined ? when(w.plannedHour) : 'Not set (Slab Layout tab)'}</dd>
+          {#if w.marginHours !== undefined}
+            <dt class="font-medium text-gray-600">Margin</dt>
+            <dd class={w.marginHours < 0 ? 'font-semibold text-red-700' : ''}>
+              {#if w.marginHours >= 0}
+                Planned cut is {w.marginHours} h before the latest safe time
+              {:else}
+                Planned cut is {-w.marginHours} h after the latest safe time
+              {/if}
+            </dd>
+          {/if}
+          {#if w.uncutCrackHour !== undefined}
+            <dt class="font-medium text-gray-600">Uncut slab cracks at</dt>
+            <dd>{when(w.uncutCrackHour)}</dd>
+          {/if}
+          {#if cracking?.preCutPeakRatio !== undefined}
+            <dt class="font-medium text-gray-600">Peak stress / strength before the cut</dt>
+            <dd>{fmt(cracking.preCutPeakRatio * 100, 0)}%</dd>
+          {/if}
+        </dl>
+        {#if w.status === 'noFeasibleWindow'}
+          <p class="mt-2 text-sm text-red-800">
+            No saw-cut time can precede the crack. Shorten the joint spacing, move the placement
+            time, or reduce the early-age temperature drop.
+          </p>
+        {/if}
+        <details class="mt-2 rounded border border-gray-200 bg-gray-50 p-2 text-xs text-gray-700">
+          <summary class="cursor-pointer font-medium text-gray-800">How these are found</summary>
+          <ul class="mt-1 list-disc space-y-1 pl-4">
+            <li>
+              The latest safe saw-cut is <strong>one hour before</strong> the hour the slab is
+              predicted to crack if it is never cut. No other safety margin is applied: add your
+              own to suit the project's risk tolerance.
+            </li>
+            <li>
+              The <strong>earliest</strong> saw-cut time (when the concrete can be sawn without
+              raveling) is not modeled. Judge it in the field.
+            </li>
+            <li>
+              The risk rating compares the planned cut with the latest safe time:
+              <strong>High</strong> if the cut is planned later than the latest safe time;
+              <strong>Moderate</strong> if it is less than {w.lowRiskMinMarginHours} h earlier;
+              <strong>Low</strong> if it is {w.lowRiskMinMarginHours} h or more earlier, or no
+              natural crack is predicted within the {w.lastHour}-hour analysis window. It rates
+              saw-cut timing only, not plastic-shrinkage or later cracking, which are reported
+              separately.
+            </li>
+          </ul>
+        </details>
       </div>
     {/if}
 
@@ -1260,16 +1355,16 @@
       {#if cracking.verdict === 'crackedBeforeSawCut'}
         <div class="rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900">
           <p class="font-semibold">
-            Saw-cut too late — the slab cracks on its own at hour {cracking.naturalCrackHour}.
+            Saw-cut too late — the slab cracks on its own at
+            {cracking.naturalCrackHour !== undefined ? when(cracking.naturalCrackHour) : '—'}.
           </p>
           <p class="mt-1">
             The creep-adjusted tensile demand reached the concrete's tensile strength
             ({fmt(toStress(cracking.crackDemand ?? 0), 1)} vs
-            {fmt(toStress(cracking.crackStrength ?? 0), 1)} {stressUnit}) at hour
-            <strong>{cracking.naturalCrackHour}</strong>{#if cracking.sawCutHour !== undefined},
+            {fmt(toStress(cracking.crackStrength ?? 0), 1)} {stressUnit}){#if cracking.sawCutHour !== undefined},
               <strong
                 >{cracking.sawCutHour - (cracking.naturalCrackHour ?? 0)} h before the planned
-                saw-cut at hour {cracking.sawCutHour}</strong
+                saw-cut at {when(cracking.sawCutHour)}</strong
               >{/if}. An uncontrolled transverse crack forms there: from that hour the slab is
             analyzed as a cracked, finite panel (axial restraint released, K<sub>ᵢ</sub> = 0), not as
             a continuous infinite slab. Saw-cut earlier, shorten the joint spacing, or reduce the
@@ -1279,16 +1374,17 @@
       {:else if cracking.verdict === 'ok'}
         <div class="rounded-lg border border-green-300 bg-green-50 p-4 text-sm text-green-900">
           <p class="font-semibold">
-            Saw-cut timing works — no natural cracking predicted before hour {cracking.sawCutHour}.
+            Saw-cut timing works — no natural cracking predicted before the saw-cut at
+            {cracking.sawCutHour !== undefined ? when(cracking.sawCutHour) : '—'}.
           </p>
           <p class="mt-1">
             The slab reaches at most
             <strong>{fmt((cracking.preCutPeakRatio ?? 0) * 100, 0)}%</strong>
-            of its tensile strength while still continuous (hour
-            {cracking.preCutPeakRatioHour}), so the joint is cut before the concrete breaks on its
-            own.
+            of its tensile strength while still continuous (at
+            {cracking.preCutPeakRatioHour !== undefined ? when(cracking.preCutPeakRatioHour) : '—'}),
+            so the joint is cut before the concrete breaks on its own.
             {#if cracking.sawCutHour !== undefined && lastHour !== null && cracking.sawCutHour > lastHour}
-              Note the saw-cut hour falls outside the {lastHour}-hour analysis window — no cracking
+              Note the saw-cut falls outside the {lastHour}-hour analysis window — no cracking
               occurs within the window analyzed.
             {/if}
           </p>
@@ -1310,8 +1406,7 @@
           <p class="mt-1">
             The joint is modeled as active for the whole window (no saw-cut time, or it falls at or
             before the set time), so there is no continuous phase in which the slab could crack
-            naturally. Set the placement time (Project Info) and saw-cut time (Slab Layout) to test
-            the saw-cut timing.
+            naturally. Set the saw-cut time (Slab Layout) to test the saw-cut timing.
           </p>
         </div>
       {/if}
@@ -1319,7 +1414,7 @@
         <div class="rounded border border-orange-200 bg-orange-50 p-3 text-xs text-orange-900">
           Demand still reaches the tensile strength at
           {cracking.exceedanceHoursAfterRelief.length} hour(s) after the joint/crack relieved the
-          slab (first: hour {cracking.exceedanceHoursAfterRelief[0]}) — expect additional cracking.
+          slab (first: {when(cracking.exceedanceHoursAfterRelief[0])}) — expect additional cracking.
           The model forms one crack and does not subdivide the panel further.
         </div>
       {/if}
@@ -1341,7 +1436,8 @@
             The <strong>blue dashed line</strong> is the planned saw-cut. What you want to see is the
             red curve staying below the green curve until after that line. A
             <strong>red dashed line</strong> before the saw-cut means the slab cracks on its own
-            before it is cut, and the verdict above will say the saw-cut is too late.
+            before it is cut, and the verdict above will say the saw-cut is too late. The
+            <strong>orange dashed line</strong> is the latest safe saw-cut time.
           </li>
           <li>
             Stress rises and falls with the daily temperature cycle. Watch the first night after
@@ -1369,7 +1465,7 @@
       </p>
       {#if firstCrackHour !== undefined}
         <p class="mt-2 text-xs text-gray-500">
-          The red dashed line marks the first crack at hour <strong>{firstCrackHour}</strong> —
+          The red dashed line marks the first crack at <strong>{when(firstCrackHour)}</strong> —
           {#if firstCrackAfterRelief}
             the first hour the creep-adjusted demand reaches the tensile strength after the
             joint/crack had already relieved the slab. The model forms one crack and does not
@@ -1460,7 +1556,7 @@
         <table class="min-w-full text-xs">
           <thead class="sticky top-0 z-10 bg-gray-50">
             <tr>
-              <th class="border-b px-3 py-2 text-left font-medium text-gray-600">Hour</th>
+              <th class="border-b px-3 py-2 text-left font-medium text-gray-600">Hours after placement</th>
               <th class="border-b px-3 py-2 text-right font-medium text-gray-600">E (psi)</th>
               <th class="border-b px-3 py-2 text-right font-medium text-gray-600">ΔT*<sub>c</sub> ({tUnit})</th>
               <th class="border-b px-3 py-2 text-right font-medium text-gray-600">ΔT*<sub>g</sub> ({tUnit})</th>

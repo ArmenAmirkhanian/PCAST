@@ -275,7 +275,7 @@ export function runStressModel(input: StressModelInput): StressOutput {
       } else {
         solverOk = false;
         hourWarnings.push(
-          `Hour ${row.hour}: normal-DOF plate+joint stiffness is zero; normal joint reaction set to 0.`,
+          `${row.hour} h after placement: normal-DOF plate+joint stiffness is zero; normal joint reaction set to 0.`,
         );
       }
       if (Math.abs(kTot1) > 1e-30) {
@@ -283,7 +283,7 @@ export function runStressModel(input: StressModelInput): StressOutput {
       } else {
         solverOk = false;
         hourWarnings.push(
-          `Hour ${row.hour}: rotational-DOF plate+joint stiffness is zero; rotational joint reaction set to 0.`,
+          `${row.hour} h after placement: rotational-DOF plate+joint stiffness is zero; rotational joint reaction set to 0.`,
         );
       }
 
@@ -463,15 +463,15 @@ export function runStressModel(input: StressModelInput): StressOutput {
         creepRow = creepRowFor(i, solved.result, strength, true);
 
         warnings.push(
-          `Hour ${row.hour}: creep-adjusted tensile demand (${crackDemand.toFixed(1)} psi) ` +
+          `${row.hour} h after placement: creep-adjusted tensile demand (${crackDemand.toFixed(1)} psi) ` +
           `reached the tensile strength (${strength.toFixed(1)} psi) while the slab was still ` +
           `continuous — a natural crack forms and the slab is modeled as a cracked (finite) ` +
           `panel from this hour on.`,
         );
         if (sawCutHour !== undefined && row.hour < sawCutHour) {
           warnings.push(
-            `The natural crack at hour ${row.hour} precedes the saw-cut at hour ${sawCutHour}: ` +
-            `results from hour ${row.hour} onward describe the cracked slab, and Kᵢ is reported ` +
+            `The natural crack at ${row.hour} h after placement precedes the saw-cut at ${sawCutHour} h after placement: ` +
+            `results from ${row.hour} h after placement onward describe the cracked slab, and Kᵢ is reported ` +
             `as 0 because the through-depth crack — not the saw-cut ligament — governs.`,
           );
         }
@@ -490,7 +490,7 @@ export function runStressModel(input: StressModelInput): StressOutput {
   if (exceedanceHoursAfterRelief.length > 0) {
     warnings.push(
       `Tensile demand still reaches the strength at ${exceedanceHoursAfterRelief.length} hour(s) ` +
-      `after the joint/crack relieved the slab (first: hour ${exceedanceHoursAfterRelief[0]}); ` +
+      `after the joint/crack relieved the slab (first: ${exceedanceHoursAfterRelief[0]} h after placement); ` +
       `expect additional cracking. The model forms one crack and does not subdivide the panel further.`,
     );
   }

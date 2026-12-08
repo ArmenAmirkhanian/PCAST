@@ -176,7 +176,7 @@ describe('natural cracking – strength reached before the saw-cut', () => {
   });
 
   it('flags the crack and the beaten saw-cut in the warnings', () => {
-    expect(out.warnings.some((w) => new RegExp(`Hour ${crackHour}:.*natural crack`).test(w))).toBe(true);
+    expect(out.warnings.some((w) => new RegExp(`^${crackHour} h after placement:.*natural crack`).test(w))).toBe(true);
     expect(out.warnings.some((w) => /precedes the saw-cut/.test(w))).toBe(true);
   });
 

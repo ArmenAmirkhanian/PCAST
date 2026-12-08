@@ -27,6 +27,15 @@
  *       illitherm stores temperatures in °C, so differences are scaled by 1.8.
  *       temps[0] is the slab surface (top); temps[last] is the bottom.
  *
+ * Hours
+ * -----
+ * Every hour here is whole hours after placement, which is also the concrete
+ * age the creep model uses: hour 0 is the placement instant. The three sources
+ * share that count — thermal `results[h]`, maturity row `hour: h` and weather
+ * `offsetHr: h` all describe the same instant — so hour h reads index h from
+ * each. (Before calculation v2.0.0 the thermal profile was read one hour early;
+ * see CALC_CHANGELOG.)
+ *
  * The set time (startHour) is the loading age at which the creep clock starts.
  */
 
@@ -48,7 +57,7 @@ export interface MaturityRowLike {
   strength?: number;
 }
 
-/** A thermal-profile row — results[i] corresponds to absolute hour i + 1. */
+/** A thermal-profile row — results[i] is the profile i hours after placement. */
 export interface ThermalRowLike {
   temps: number[];
 }
@@ -56,7 +65,7 @@ export interface ThermalRowLike {
 export interface BuildStressInputArgs {
   /** Set time (h) — first analyzed hour and creep loading-age origin. */
   startHour: number;
-  /** Last analyzed hour (default 72, clamped to available thermal data). */
+  /** Last analyzed hour (default: the last thermal profile, clamped to the data available). */
   endHour?: number;
   slab: {
     /** Slab thickness (in) */
@@ -79,14 +88,14 @@ export interface BuildStressInputArgs {
   /** Normalized sawcut depth α = a/h (dimensionless, optional). */
   sawcutNormalized?: number;
   /**
-   * Hour index (1 = placement) at which the saw-cut joint is created. Before
+   * Hours after placement at which the saw-cut joint is created. Before
    * this hour the slab is modeled as continuous (infinite); at/after it the
    * transverse joint is active. Omit to model the joint as present throughout.
    */
   sawCutHour?: number;
   /** Maturity rows covering hours 0..endHour (degree of hydration per hour). */
   maturity: MaturityRowLike[];
-  /** Thermal rows; results[i] is hour i + 1 (temps in °C, index 0 = top). */
+  /** Thermal rows; results[i] is i hours after placement (temps in °C, index 0 = top). */
   thermal: ThermalRowLike[];
   /** Creep parameter overrides. */
   creep?: Partial<CreepModelParams>;
@@ -184,14 +193,14 @@ export function buildStressInput(args: BuildStressInputArgs): BuildStressInputRe
   if (issues.length) return { input: null, issues, notes };
 
   // --- Resolve analysis window against available thermal data --------------
-  // thermal[i] is hour i + 1, so hour H lives at index H − 1.
-  const maxThermalHour = args.thermal.length; // results[len-1] → hour len
+  // thermal[h] is the profile h hours after placement.
+  const maxThermalHour = args.thermal.length - 1;
   // Maturity (degree-of-hydration) horizon — independent model, may be shorter.
   const maxMaturityHour = args.maturity.reduce(
     (mx, r) => Math.max(mx, Math.round(r.hour)),
     0,
   );
-  let endHour = args.endHour ?? 72;
+  let endHour = args.endHour ?? maxThermalHour;
   if (endHour > maxThermalHour) {
     notes.push(`Analysis window clamped to ${maxThermalHour} h (thermal data length).`);
     endHour = maxThermalHour;
@@ -214,15 +223,15 @@ export function buildStressInput(args: BuildStressInputArgs): BuildStressInputRe
     effectiveSawCutHour = Math.round(args.sawCutHour);
     if (effectiveSawCutHour <= startHour) {
       notes.push(
-        `Saw-cut (hour ${effectiveSawCutHour}) falls at/before the set time; the joint is modeled as active for the whole analysis window.`,
+        `Saw-cut (${effectiveSawCutHour} h after placement) falls at/before the set time; the joint is modeled as active for the whole analysis window.`,
       );
     } else if (effectiveSawCutHour > endHour) {
       notes.push(
-        `Saw-cut (hour ${effectiveSawCutHour}) falls after the analysis window; the slab is modeled as continuous (infinite) throughout.`,
+        `Saw-cut (${effectiveSawCutHour} h after placement) falls after the analysis window; the slab is modeled as continuous (infinite) throughout.`,
       );
     } else {
       notes.push(
-        `Slab modeled as continuous (infinite) until the saw-cut at hour ${effectiveSawCutHour}; jointed thereafter.`,
+        `Slab modeled as continuous (infinite) until the saw-cut at ${effectiveSawCutHour} h after placement; jointed thereafter.`,
       );
     }
   } else {
@@ -232,9 +241,9 @@ export function buildStressInput(args: BuildStressInputArgs): BuildStressInputRe
   }
 
   // --- Reference (set-time, stress-free) temperature state -----------------
-  const refRow = args.thermal[startHour - 1];
+  const refRow = args.thermal[startHour];
   if (!refRow || !refRow.temps?.length) {
-    issues.push(`No thermal profile available at the set time (hour ${startHour}).`);
+    issues.push(`No thermal profile available at the set time (${startHour} h after placement).`);
     return { input: null, issues, notes };
   }
   const refMeanC = mean(refRow.temps);
@@ -257,15 +266,15 @@ export function buildStressInput(args: BuildStressInputArgs): BuildStressInputRe
   let strengthHours = 0;
 
   for (let hour = startHour; hour <= endHour; hour++) {
-    const thermalRow = args.thermal[hour - 1];
+    const thermalRow = args.thermal[hour];
     if (!thermalRow || !thermalRow.temps?.length) {
-      issues.push(`Missing thermal profile at hour ${hour}.`);
+      issues.push(`Missing thermal profile at ${hour} h after placement.`);
       return { input: null, issues, notes };
     }
 
     if (!alphaByHour.has(hour)) {
       issues.push(
-        `Missing degree-of-hydration data at hour ${hour}; run the concrete-maturity model over the full window.`,
+        `Missing degree-of-hydration data at ${hour} h after placement; run the concrete-maturity model over the full window.`,
       );
       return { input: null, issues, notes };
     }

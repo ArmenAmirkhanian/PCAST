@@ -127,28 +127,67 @@ export function parseClockHour(value: string): number | null {
   return Number.isInteger(h) && h >= 0 && h <= 23 ? h : null;
 }
 
+// ---------------------------------------------------------------------------
+// Hours after placement
+// ---------------------------------------------------------------------------
+//
+// Every hour in the app — weather `offsetHr`, thermal `results[h]`, maturity
+// `hour`, stress `hour`, and every hour shown to a user — is whole hours after
+// placement, measured from the placement start time entered on Project Info
+// (there is no end-of-pour time). Hour 0 is the placement instant.
+
+/** Saw-cut times offered on the Slab Layout tab, in whole hours after placement. */
+export const SAW_CUT_HOUR_CHOICES: number[] = Array.from({ length: 48 }, (_, i) => i + 1);
+
 /**
- * Map a saw-cut clock time to the stress-model hour index.
- *
- * The thermal/stress grid is 1-indexed with hour 1 = the placement instant
- * (`offset_hr = 0`, clock = placement time); model hour H is therefore
- * (H − 1) whole hours after placement. A saw-cut clock equal to or earlier than
- * the placement clock is taken to occur the following day — you cannot saw-cut
- * before the concrete is poured.
- *
- * @param sawCutClock   Expected saw-cut time, "HH:MM" (e.g. "17:00")
- * @param placementClock Concrete placement time, "HH:MM" (projectInfo.startHour)
- * @returns Model hour index at which the joint is created, or undefined when
- *          either time is missing/unparseable.
+ * The saw-cut input (whole hours after placement) as the stress model takes
+ * it; undefined when it is unset.
  */
-export function sawCutModelHour(
-  sawCutClock: string,
+export function sawCutHour(elapsed: number | ''): number | undefined {
+  if (typeof elapsed !== 'number' || !Number.isFinite(elapsed) || elapsed < 1) return undefined;
+  return Math.round(elapsed);
+}
+
+/**
+ * Wall-clock time `elapsed` hours after placement, e.g. "Tue, Dec 9, 5:00 PM".
+ *
+ * Plain calendar arithmetic on the placement date and hour: a daylight-saving
+ * change inside the window is not applied, which shifts the label by at most
+ * one hour on two nights a year. Returns null when the placement date or time
+ * is unset.
+ *
+ * @param dateISO        Placement date, `yyyy-mm-dd` (projectInfo.date)
+ * @param placementClock Placement time, "HH:MM" (projectInfo.startHour)
+ */
+export function clockAfterPlacement(
+  dateISO: string,
   placementClock: string,
-): number | undefined {
-  const c = parseClockHour(sawCutClock);
-  const s = parseClockHour(placementClock);
-  if (c === null || s === null) return undefined;
-  let elapsed = (((c - s) % 24) + 24) % 24; // whole hours after placement, 0–23
-  if (elapsed === 0) elapsed = 24;          // same clock as placement → next day
-  return elapsed + 1;                       // hour index (hour 1 = placement)
+  elapsed: number
+): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateISO ?? '');
+  const start = parseClockHour(placementClock);
+  if (!m || start === null || !Number.isFinite(elapsed)) return null;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), start + elapsed));
+  return d.toLocaleString('en-US', {
+    timeZone: 'UTC',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit'
+  });
+}
+
+/**
+ * "10 h after placement (Tue, Dec 9, 5:00 PM)" — the one way a saw-cut or
+ * crack time is quoted to a user. The clock part is dropped when the placement
+ * date/time is unset.
+ */
+export function describeHour(
+  elapsed: number,
+  dateISO: string,
+  placementClock: string
+): string {
+  const clock = clockAfterPlacement(dateISO, placementClock, elapsed);
+  return clock ? `${elapsed} h after placement (${clock})` : `${elapsed} h after placement`;
 }

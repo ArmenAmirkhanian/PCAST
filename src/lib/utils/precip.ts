@@ -14,6 +14,8 @@
  * on the normals path.
  */
 
+import { hourSpanLabel } from './evaporation';
+
 /**
  * Probability of precipitation (%) at or above which an hour is treated as wet.
  * 50 % is "more likely than not" — the point past which quoting a dry-weather
@@ -55,11 +57,11 @@ export function isRainHour(row: PrecipLike): boolean {
   return false;
 }
 
-/** A contiguous run of wet hours, in *model hours* (1 = placement hour). */
+/** A contiguous run of wet hours, in hours after placement (0 = placement). */
 export type RainPeriod = {
-  /** First model hour of the run. */
+  /** First wet hour of the run, hours after placement. */
   startHour: number;
-  /** Last model hour of the run (equal to `startHour` for a single wet hour). */
+  /** Last wet hour of the run (equal to `startHour` for a single wet hour). */
   endHour: number;
   /** Highest probability of precipitation across the run (%), null if none reported. */
   peakProbPct: number | null;
@@ -71,12 +73,8 @@ export type RainPeriod = {
 export type PrecipRow = PrecipLike & { offsetHr: number };
 
 /**
- * Collapse wet hours into contiguous periods, expressed on the analysis charts'
- * "hour after placement" axis.
- *
- * The offset convention shifts by one: `offsetHr` 0 is the placement hour, which
- * the thermal and stress models both index as hour 1 (`results[i]` is hour
- * `i + 1`). So model hour = `offsetHr + 1`.
+ * Collapse wet hours into contiguous periods, in hours after placement — the
+ * same count as `offsetHr` and as the thermal and stress models' hours.
  *
  * Rows are sorted defensively — the store is built from an API response whose
  * ordering is not guaranteed — and a gap in `offsetHr` breaks the run, so a
@@ -87,7 +85,7 @@ export function rainPeriods(rows: PrecipRow[]): RainPeriod[] {
   const periods: RainPeriod[] = [];
 
   for (const row of wet) {
-    const hour = row.offsetHr + 1;
+    const hour = row.offsetHr;
     const last = periods[periods.length - 1];
     if (last && hour === last.endHour + 1) {
       last.endHour = hour;
@@ -112,7 +110,7 @@ function maxOrNull(a: number | null, b: number | null | undefined): number | nul
 }
 
 /**
- * The first model hour at which results become unreliable, i.e. the start of the
+ * The first hour after placement at which results become unreliable, i.e. the start of the
  * earliest wet period. Null when the window stays dry.
  *
  * Everything from here on is suspect, not just the wet hours themselves: the
@@ -126,4 +124,11 @@ export function firstRainHour(periods: RainPeriod[]): number | null {
 /** Total number of wet hours across all periods. */
 export function rainHourCount(periods: RainPeriod[]): number {
   return periods.reduce((n, p) => n + (p.endHour - p.startHour + 1), 0);
+}
+
+/** "hours 3–5, 9 after placement" — the wet spans, as the warnings quote them. */
+export function rainSpanLabel(spans: RainPeriod[]): string {
+  const hours: number[] = [];
+  for (const p of spans) for (let h = p.startHour; h <= p.endHour; h++) hours.push(h);
+  return hourSpanLabel(hours);
 }

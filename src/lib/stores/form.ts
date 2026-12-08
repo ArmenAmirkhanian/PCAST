@@ -10,6 +10,7 @@ import type {
 import type { HydrationModel } from '$lib/types';
 import type { ModelOutput } from '$lib/models/illitherm/types';
 import type { StressOutput, CreepModel } from '$lib/models/stress/types';
+import type { SawCutWindow } from '$lib/models/stress/sawcut';
 import type { SubgradeInputMode } from '$lib/models/stress/subgrade';
 import { localTodayISO } from '$lib/utils/time';
 
@@ -76,7 +77,7 @@ export function updateMaterials(patch: Partial<MaterialsForm>) {
 export const slabLayout = writable<SlabLayoutForm>({
   thickness: '',
   jointSpacing: '',
-  sawCutHour: '',
+  sawCutHoursAfter: '',
   jointType: 'Aggregate Interlock',
   baseType: 'Granular'
 });
@@ -187,7 +188,8 @@ export const thermalGradientResults = writable<ModelOutput | null>(null);
  * same curves the user is looking at. A hard-coded set in the report would
  * silently disagree with the screen the moment the user changed the selection.
  */
-export const DEFAULT_THERMAL_DISPLAY_HOURS = [1, 6, 12, 24, 48, 72];
+/** Hours after placement plotted by default; 71 is the last computed profile. */
+export const DEFAULT_THERMAL_DISPLAY_HOURS = [0, 6, 12, 24, 48, 71];
 export const thermalDisplayHours = writable<number[]>([...DEFAULT_THERMAL_DISPLAY_HOURS]);
 
 // ---------------------------------------------------------------------------
@@ -251,3 +253,9 @@ export function updateStressParams(patch: Partial<StressParamsForm>) {
 }
 
 export const stressResults = writable<StressOutput | null>(null);
+
+/**
+ * Latest safe saw-cut time and Low/Moderate/High rating, set alongside
+ * `stressResults` by the Analysis tab (see $lib/models/stress/sawcut.ts).
+ */
+export const sawCutWindow = writable<SawCutWindow | null>(null);

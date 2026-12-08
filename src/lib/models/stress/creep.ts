@@ -159,7 +159,7 @@ function modulusProfile(
  * raw psi: neither choice can change the result on its own (see the
  * module-level derivation above).
  *
- * @param startHour       First hour index (n0 in VBA)
+ * @param startHour       First hour = loading age, hours after placement (n0 in VBA)
  * @param nt              Number of time steps
  * @param params          Creep model parameters (resolved, with defaults applied)
  * @param modulusByIndex  Per-index E(tʹ) for the 'hydration'/'aemm' models

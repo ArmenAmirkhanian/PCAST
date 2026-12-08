@@ -3,7 +3,9 @@ import {
   localTodayISO,
   isPastLocalDate,
   parseClockHour,
-  sawCutModelHour,
+  sawCutHour,
+  clockAfterPlacement,
+  describeHour,
   utcMsToZonedParts,
   zonedToUtcMs
 } from '../time';
@@ -85,28 +87,43 @@ describe('parseClockHour', () => {
   });
 });
 
-describe('sawCutModelHour', () => {
-  it('maps a same-day saw-cut to the elapsed-hour index (hour 1 = placement)', () => {
-    // Placed 05:00, cut 17:00 → 12 h later → model hour 13.
-    expect(sawCutModelHour('17:00', '05:00')).toBe(13);
-    // Placed 06:00, cut 10:00 → 4 h later → model hour 5.
-    expect(sawCutModelHour('10:00', '06:00')).toBe(5);
+describe('sawCutHour', () => {
+  it('passes whole hours after placement through', () => {
+    expect(sawCutHour(12)).toBe(12);
+    expect(sawCutHour(4)).toBe(4);
   });
 
-  it('wraps past midnight (cut clock earlier than placement → next day)', () => {
-    // Placed 22:00, cut 06:00 → 8 h later → model hour 9.
-    expect(sawCutModelHour('06:00', '22:00')).toBe(9);
+  it('returns undefined when unset or not a positive hour', () => {
+    expect(sawCutHour('')).toBeUndefined();
+    expect(sawCutHour(0)).toBeUndefined();
+    expect(sawCutHour(NaN)).toBeUndefined();
+  });
+});
+
+describe('clockAfterPlacement', () => {
+  it('adds the elapsed hours to the placement date and time', () => {
+    expect(clockAfterPlacement('2026-12-08', '07:00', 10)).toBe('Tue, Dec 8, 5:00 PM');
   });
 
-  it('treats a saw-cut at the placement clock as the next day, not instant', () => {
-    // Same clock → 24 h later → model hour 25 (you cannot cut fresh concrete).
-    expect(sawCutModelHour('05:00', '05:00')).toBe(25);
+  it('rolls over midnight into the next day', () => {
+    expect(clockAfterPlacement('2026-12-08', '22:00', 8)).toBe('Wed, Dec 9, 6:00 AM');
   });
 
-  it('returns undefined when either time is missing/unparseable', () => {
-    expect(sawCutModelHour('', '05:00')).toBeUndefined();
-    expect(sawCutModelHour('17:00', '')).toBeUndefined();
-    expect(sawCutModelHour('nope', '05:00')).toBeUndefined();
+  it('returns null without a placement date or time', () => {
+    expect(clockAfterPlacement('', '07:00', 3)).toBeNull();
+    expect(clockAfterPlacement('2026-12-08', '', 3)).toBeNull();
+  });
+});
+
+describe('describeHour', () => {
+  it('quotes hours after placement with the clock time', () => {
+    expect(describeHour(10, '2026-12-08', '07:00')).toBe(
+      '10 h after placement (Tue, Dec 8, 5:00 PM)'
+    );
+  });
+
+  it('drops the clock time when placement time is unset', () => {
+    expect(describeHour(10, '2026-12-08', '')).toBe('10 h after placement');
   });
 });
 
