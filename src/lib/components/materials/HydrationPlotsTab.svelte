@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { maturityResultsStore, bentzSeries } from '$lib/stores/form';
+  import { unitSystem } from '$lib/stores/units';
   import type { Layout } from 'plotly.js';
 
   let Plotly: typeof import('plotly.js-dist-min') | null = null;
@@ -24,6 +25,13 @@
     xaxis:         { title: { text: 'Hours after placement' } }
   };
   const cfg = { displayModeBar: false, responsive: true };
+
+  // Strength is computed in psi; shown in the user's unit system.
+  const PSI_TO_MPA = 0.00689476;
+  $: metric = $unitSystem === 'metric';
+  $: strengthUnit = metric ? 'MPa' : 'psi';
+  const TENSILE_COLOR = '#16a34a';
+  const COMPRESSIVE_COLOR = '#6b7280';
 
   async function renderCharts() {
     if (!chartDoh) return;
@@ -66,30 +74,52 @@
         { ...baseLayout, yaxis: { title: { text: 'Heat Rate (J/g/hr)' } } } as Partial<Layout>,
         cfg
       );
+      const toUnit = (psi: number) => (metric ? psi * PSI_TO_MPA : psi);
+      const hasCompressive = $maturityResultsStore.some((r) => r.compressiveStrength !== undefined);
       const strengthTraces: object[] = [
         { x: $maturityResultsStore.map((r) => r.hour),
-          y: $maturityResultsStore.map((r) => r.strength),
-          type: 'scatter', mode: 'lines', name: 'Tensile strength (psi)',
-          line: { color: '#16a34a', width: 2 } }
+          y: $maturityResultsStore.map((r) => toUnit(r.strength)),
+          type: 'scatter', mode: 'lines', name: `Tensile strength (${strengthUnit})`,
+          line: { color: TENSILE_COLOR, width: 2 } }
       ];
-      if ($maturityResultsStore.some((r) => r.compressiveStrength !== undefined)) {
+      if (hasCompressive) {
         strengthTraces.push({
           x: $maturityResultsStore.map((r) => r.hour),
-          y: $maturityResultsStore.map((r) => r.compressiveStrength ?? null),
-          type: 'scatter', mode: 'lines', name: 'Compressive strength (psi)',
-          line: { color: '#9ca3af', dash: 'dot', width: 1.5 }, yaxis: 'y2'
+          y: $maturityResultsStore.map((r) =>
+            r.compressiveStrength === undefined ? null : toUnit(r.compressiveStrength)),
+          type: 'scatter', mode: 'lines', name: `Compressive strength (${strengthUnit})`,
+          line: { color: COMPRESSIVE_COLOR, dash: 'dot', width: 1.5 }, yaxis: 'y2'
         });
       }
+      // Each axis is coloured like its line and starts at zero, and the right
+      // margin leaves room for the compressive axis title and ticks (TAC #80).
+      const tickformat = metric ? ',.1f' : ',.0f';
       await plt.react(
         chartStrength,
         strengthTraces as Plotly.Data[],
         {
           ...baseLayout,
+          margin: { ...baseLayout.margin, r: hasCompressive ? 80 : 20 },
           showlegend: true,
           legend: { orientation: 'h', y: -0.25 },
-          yaxis: { title: { text: 'Tensile strength (psi)' } },
-          ...($maturityResultsStore.some((r) => r.compressiveStrength !== undefined)
-            ? { yaxis2: { title: { text: 'Compressive strength (psi)' }, overlaying: 'y', side: 'right' } }
+          yaxis: {
+            title: { text: `Tensile strength (${strengthUnit})`, font: { color: TENSILE_COLOR } },
+            tickfont: { color: TENSILE_COLOR },
+            tickformat,
+            rangemode: 'tozero'
+          },
+          ...(hasCompressive
+            ? {
+                yaxis2: {
+                  title: { text: `Compressive strength (${strengthUnit})`, font: { color: COMPRESSIVE_COLOR } },
+                  tickfont: { color: COMPRESSIVE_COLOR },
+                  tickformat,
+                  rangemode: 'tozero',
+                  overlaying: 'y',
+                  side: 'right',
+                  showgrid: false
+                }
+              }
             : {})
         } as Partial<Layout>,
         cfg
@@ -99,7 +129,7 @@
 
   // Re-render whenever either data store changes.
   $: {
-    const _deps = [$maturityResultsStore, $bentzSeries];
+    const _deps = [$maturityResultsStore, $bentzSeries, strengthUnit];
     void _deps; // suppress unused-variable warning
     tick().then(() => renderCharts());
   }
@@ -137,7 +167,7 @@
       <div bind:this={chartHeat} class="w-full rounded border border-gray-100"></div>
     </div>
     <div>
-      <p class="text-xs font-medium text-gray-500 mb-1">Tensile Strength (psi) vs Time</p>
+      <p class="text-xs font-medium text-gray-500 mb-1">Tensile Strength ({strengthUnit}) vs Time</p>
       <div bind:this={chartStrength} class="w-full rounded border border-gray-100"></div>
     </div>
   {/if}

@@ -316,7 +316,7 @@
       <label class="text-xs font-medium text-gray-700" for="tensile-c-input">Tensile conversion (ACI f<sub>t</sub> = C·√f′<sub>c</sub>, psi basis)<FieldHelp key="tensileCoeff" /></label>
       <div class="flex items-center gap-2 flex-wrap">
         <select
-          class="border rounded p-1.5 text-sm"
+          class="border rounded p-1.5 pr-8 text-sm min-w-[16rem]"
           value={$materials.tensilePreset}
           on:change={(e) => selectPreset(e.currentTarget.value as TensilePreset)}>
           {#each TENSILE_PRESETS as preset}

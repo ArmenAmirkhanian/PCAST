@@ -17,6 +17,7 @@
   import { runModel } from '$lib/models/illitherm/run';
   import type { ModelInput, WeatherRow } from '$lib/models/illitherm/types';
   import type { Layout, PlotData } from 'plotly.js';
+  import { hourColor, hourDash, hourLabelAnnotations, MAX_LABELLED_HOURS } from '$lib/utils/thermalProfileChart';
   import { weatherSource } from '$lib/stores/form';
   import WeatherSourceBadge from '$lib/components/ui/WeatherSourceBadge.svelte';
   import FieldHelp from '$lib/components/ui/FieldHelp.svelte';
@@ -195,13 +196,6 @@
     }
   }
 
-  // Maps hour 0 (blue) → hour 71 (red) through the standard thermal-gradient spectrum
-  function hourColor(hour: number): string {
-    const t   = hour / 71;                // 0 at placement, 1 at the last hour
-    const hue = Math.round(240 * (1 - t)); // 240 = blue, 0 = red
-    return `hsl(${hue}, 90%, 45%)`;
-  }
-
   function buildTraces(): PlotData[] {
     const results = $thermalGradientResults;
     if (!results || !$slabLayout.thickness) return [];
@@ -217,6 +211,7 @@
       : depthsM.map((d) => d * 1000);   // m → mm
 
     const traces: PlotData[] = [];
+    let plotted = 0;
     for (let i = 0; i < results.results.length; i++) {
       const label = i; // results[i] is i hours after placement
       if (!selectedHours.has(label)) continue;
@@ -229,7 +224,7 @@
         y:             depthsDisplay,
         mode:          'lines',
         name:          `${label} h`,
-        line:          { color: hourColor(label) },
+        line:          { color: hourColor(label), dash: hourDash(plotted++), width: 2 },
         hovertemplate: sys === 'us'
           ? `%{x:.1f}°F at %{y:.2f} in<extra>${label} h after placement</extra>`
           : `%{x:.1f}°C at %{y:.0f} mm<extra>${label} h after placement</extra>`
@@ -242,6 +237,15 @@
     if (!browser || !Plotly || !chartRef || !$thermalGradientResults) return;
     const sys    = $unitSystem;
     const traces = buildTraces();
+    const allTemps = traces.flatMap((t) => t.x as number[]);
+    const { annotations, extraTopMargin } = hourLabelAnnotations(
+      traces.map((t) => ({
+        hour: Number(String(t.name).replace(' h', '')),
+        surfaceTemp: (t.x as number[])[0],
+        surfaceDepth: (t.y as number[])[0]
+      })),
+      allTemps.length ? Math.max(...allTemps) - Math.min(...allTemps) : 0
+    );
     const layout: Partial<Layout> = {
       title:  { text: 'Slab Temperature Gradient Over Time', font: { size: 16 } },
       xaxis:  {
@@ -260,8 +264,9 @@
         autorange: 'reversed'
       },
       legend:    { title: { text: 'Hours after placement' } },
-      height:    500,
-      margin:    { t: 55, r: 20, b: 70, l: 80 },
+      annotations: annotations as Layout['annotations'],
+      height:    500 + extraTopMargin,
+      margin:    { t: 55 + extraTopMargin, r: 20, b: 70, l: 80 },
       hovermode: 'closest'
     };
     await Plotly.react(chartRef, traces, layout, { responsive: true, displaylogo: false });
@@ -399,7 +404,10 @@
         </label>
       {/each}
     </div>
-    <p class="mt-2 text-xs text-gray-500">{selectedHours.size} of 72 hours selected</p>
+    <p class="mt-2 text-xs text-gray-500">
+      {selectedHours.size} of 72 hours selected{#if selectedHours.size > MAX_LABELLED_HOURS}
+        · Lines are labeled with their hour when {MAX_LABELLED_HOURS} or fewer are selected; use the legend or hover for more.{/if}
+    </p>
   </div>
 
   <!-- Calculate button -->

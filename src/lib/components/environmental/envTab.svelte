@@ -21,10 +21,10 @@
   } from '$lib/stores/form';
   import type { ProjectLocation } from '$lib/types';
   import { isRainHour, rainPeriods, rainHourCount } from '$lib/utils/precip';
-  import { unitSystem, cToF } from '$lib/stores/units';
+  import { unitSystem, cToF, toDisplayTemp } from '$lib/stores/units';
   import { projectLocation } from '$lib/stores/location';
   import { idwBlendHourly, idwWeights, IDW_POWER } from '$lib/utils/idw';
-  import { isPastLocalDate } from '$lib/utils/time';
+  import { isPastLocalDate, buildWholeHours } from '$lib/utils/time';
   import { get } from 'svelte/store';
   import type { WeatherHourlyRow } from '$lib/stores/form';
   import { dewPointFromRh, rhOrNull } from '$lib/utils/humidity';
@@ -203,6 +203,22 @@
    */
   let manualSeed: WeatherHourlyRow[] = [];
   $: manualCal = manualCalendar($projectInfo.date, startHour ?? 0);
+
+  // Placement conditions, echoed read-only from Project Info (TAC #91). They
+  // stay entered on Project Info because the Materials-tab maturity model,
+  // earlier in the tab order, needs the placement temperature.
+  const HOUR_LABELS = new Map(buildWholeHours().map((h) => [h.value, h.label]));
+  $: placementDateLabel = $projectInfo.date
+    ? new Date(`${$projectInfo.date}T00:00:00`).toLocaleDateString('en-US', {
+        year: 'numeric', month: 'long', day: 'numeric'
+      })
+    : 'Not entered';
+  $: placementTimeLabel = $projectInfo.startHour
+    ? (HOUR_LABELS.get($projectInfo.startHour) ?? $projectInfo.startHour)
+    : 'Not entered';
+  $: placementTempLabel = typeof $projectInfo.deliveryTempF === 'number'
+    ? `${Math.round(toDisplayTemp($projectInfo.deliveryTempF, $unitSystem))} ${tempUnit}`
+    : 'Not entered';
 
   // ---------------------------------------------------------------------------
   // Live-forecast availability
@@ -1106,7 +1122,7 @@ issued value and flagged as estimated.`;
     const input = validateSelection();
     if (!input) return;
 
-    pushStatus('Building SQL preview…');
+    pushStatus('Preparing climate-normals query…');
     lastLookupMessage = buildSql(input.lat, input.lon, input.month, input.day, input.hour);
     lastLookupTime = new Date().toLocaleString();
     sqlPreviewOpen = false;
@@ -1116,7 +1132,7 @@ issued value and flagged as estimated.`;
 
     isLoading = true;
     try {
-      pushStatus('Requesting nearest normals from server…');
+      pushStatus('Retrieving climate normals for the three nearest stations…');
       const params = new URLSearchParams({
         lat: String(input.lat),
         lon: String(input.lon),
@@ -1131,7 +1147,7 @@ issued value and flagged as estimated.`;
       rows = scrubMissing((await res.json()) as StationRow[]);
       if (!rows.length) {
         errorMessage = 'No rows returned for that location/time.';
-        pushStatus('Query returned 0 rows.');
+        pushStatus('No climate-normals data found for this location and date.');
       } else {
         pushStatus(`Query returned ${rows.length} rows across ${new Set(rows.map((r) => r.station_id)).size} station(s).`);
       }
@@ -1146,6 +1162,28 @@ issued value and flagged as estimated.`;
 </script>
 
 <div class="space-y-4">
+  <!-- Read-only echo of the placement conditions entered on Project Info. -->
+  <div class="rounded-lg border bg-gray-50 px-4 py-3 text-sm" aria-label="Placement conditions from Project Info">
+    <div class="flex flex-wrap items-baseline justify-between gap-2">
+      <p class="font-medium text-gray-800">Placement conditions</p>
+      <a href="#project" class="text-xs text-blue-600 hover:underline">Edit on Project Info</a>
+    </div>
+    <dl class="mt-1 grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-3">
+      <div>
+        <dt class="text-xs text-gray-500">Construction date</dt>
+        <dd class:text-amber-700={!$projectInfo.date}>{placementDateLabel}</dd>
+      </div>
+      <div>
+        <dt class="text-xs text-gray-500">Start time for construction</dt>
+        <dd class:text-amber-700={!$projectInfo.startHour}>{placementTimeLabel}</dd>
+      </div>
+      <div>
+        <dt class="text-xs text-gray-500">Concrete temperature at placement</dt>
+        <dd class:text-amber-700={typeof $projectInfo.deliveryTempF !== 'number'}>{placementTempLabel}</dd>
+      </div>
+    </dl>
+  </div>
+
   <div class="rounded-lg border bg-white p-4 shadow-sm">
     <div class="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
       <div>
@@ -1174,7 +1212,7 @@ issued value and flagged as estimated.`;
         {:else if $weatherSource === 'forecast'}
           Fetch 72-hour Forecast
         {:else}
-          Run SQL Lookup
+          Retrieve Climate Normals
         {/if}
       </button>
       {/if}
@@ -1519,7 +1557,7 @@ issued value and flagged as estimated.`;
         <div class="space-y-2 rounded border bg-gray-50 p-3 text-sm text-gray-800">
           <div class="flex items-center justify-between">
             <p class="font-medium">
-              {$weatherSource === 'forecast' ? 'NWS request preview' : 'SQL preview'}
+              {$weatherSource === 'forecast' ? 'NWS request (technical detail)' : 'Database query (technical detail)'}
             </p>
             <button
               class="text-xs text-blue-600 hover:underline"

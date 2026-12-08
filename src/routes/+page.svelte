@@ -91,6 +91,7 @@ import AboutTab from '$lib/components/about/AboutTab.svelte';
     </div>
     <div class:hidden={active !== 'report'}>
       <ReportPdfTab
+        active={active === 'report'}
         hydrationModelEquations={data.hydrationModelEquations}
         analysisNarratives={data.analysisNarratives}
       />

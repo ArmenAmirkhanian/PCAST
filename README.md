@@ -1,6 +1,6 @@
 # PCAST — Complete Deployment Guide
 
-This guide walks you through installing and running your own local copy of **PCAST** (Pavement Cracking Analysis & Scheduling Tool) from start to finish.
+This guide walks you through installing and running your own local copy of **PCAST** (Pavement Cracking Analysis and Stress Tool) from start to finish.
 
 **No prior experience with GitHub, PowerShell, or the command line is assumed.** Every command is written out exactly as you should type it.
 

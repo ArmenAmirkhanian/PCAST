@@ -1,6 +1,6 @@
 <script lang="ts">
   import { get } from 'svelte/store';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { browser } from '$app/environment';
   import {
     projectInfo,
@@ -32,6 +32,7 @@
   import { isPastLocalDate, describeHour, clockAfterPlacement } from '$lib/utils/time';
   import type { SawCutRisk } from '$lib/models/stress/sawcut';
   import { IDW_POWER } from '$lib/utils/idw';
+  import { hourColor, hourDash, hourLabelAnnotations } from '$lib/utils/thermalProfileChart';
   import { isRainHour, rainPeriods, rainHourCount, rainSpanLabel, type RainPeriod } from '$lib/utils/precip';
   import { WEATHER_SOURCE_LABELS } from '$lib/types';
   import { evaporationAssessment } from '$lib/stores/evaporation';
@@ -66,6 +67,8 @@
 
   export let hydrationModelEquations: Record<string, string>;
   export let analysisNarratives: Record<string, string>;
+  /** True while the Report PDF tab is the visible tab (see routes/+page.svelte). */
+  export let active = false;
 
   let paperPreview: HTMLDivElement;
   let isGenerating = false;
@@ -259,6 +262,78 @@
     await generateCharts();
   }
 
+  // This tab is mounted, hidden, when the page loads, so the snapshot taken
+  // then holds the start-up (empty) inputs. Refresh it whenever the tab is
+  // opened after an input has changed, so nobody downloads a stale report for
+  // want of clicking "Update PDF" (TAC #83/#84). The button stays for
+  // refreshing while the tab is already open.
+  $: if (active && isDirty && !isGenerating) updatePdf();
+
+  // ── Theory narratives, paginated to fit the fixed 11-in page ──────────────
+  // A report page is a fixed-height box with overflow hidden, so a narrative
+  // longer than one page used to be cut off at the page bottom (TAC #87). The
+  // narratives are therefore measured in an offscreen copy and split at
+  // paragraph boundaries over as many pages as they need. Measured in the
+  // reader's browser because the length depends on the fonts it has.
+  const NARRATIVE_KEYS = ['maturityTheory', 'thermalGradientTheory', 'stressCreepTheory'] as const;
+  type NarrativeKey = (typeof NARRATIVE_KEYS)[number];
+  /** Usable narrative height below the page title, rule and module stamp
+   *  (about 741 px at 96 dpi), less a margin for rounding and font metrics. */
+  const NARRATIVE_BUDGET_PX = 715;
+  let narrativeMeasure: HTMLDivElement;
+  let narrativePages: Record<NarrativeKey, string[]> = Object.fromEntries(
+    NARRATIVE_KEYS.map((k) => [k, [analysisNarratives[k] ?? '']])
+  ) as Record<NarrativeKey, string[]>;
+
+  /** Page-order key of page `i` of a narrative whose first page is `base`. */
+  const narrativePageKey = (base: string, i: number) => (i === 0 ? base : `${base}${i + 1}`);
+
+  function isDisplayEquation(el: Element | undefined): boolean {
+    return !!el && el.querySelector('.katex-display') !== null && (el.textContent ?? '').trim().length > 0
+      && el.childNodes.length === 1;
+  }
+
+  function paginateNarratives() {
+    if (!narrativeMeasure) return;
+    const next = { ...narrativePages };
+    let changed = false;
+    for (const host of narrativeMeasure.querySelectorAll<HTMLElement>('[data-narrative]')) {
+      const key = host.dataset.narrative as NarrativeKey;
+      const paras = Array.from(host.children) as HTMLElement[];
+      // Hidden tab: nothing is laid out yet, so there is nothing to measure.
+      if (!paras.length || host.scrollHeight === 0) return;
+      // Each paragraph's height including its bottom margin.
+      const heights = paras.map((el, i) =>
+        (i + 1 < paras.length ? paras[i + 1].offsetTop : host.scrollHeight) - el.offsetTop
+      );
+      const pages: string[][] = [[]];
+      let used = 0;
+      paras.forEach((el, i) => {
+        // Keep a lead-in paragraph on the same page as the equation it introduces.
+        const need = heights[i] + (isDisplayEquation(paras[i + 1]) ? heights[i + 1] : 0);
+        if (used > 0 && used + need > NARRATIVE_BUDGET_PX && !isDisplayEquation(el)) {
+          pages.push([]);
+          used = 0;
+        }
+        pages[pages.length - 1].push(el.outerHTML);
+        used += heights[i];
+      });
+      const html = pages.map((pg) => pg.join('\n'));
+      if (html.join('\u0000') !== next[key].join('\u0000')) {
+        next[key] = html;
+        changed = true;
+      }
+    }
+    if (changed) narrativePages = next;
+  }
+
+  // Re-measure whenever the tab is shown (it is display:none until then).
+  $: if (active && narrativeMeasure) {
+    tick()
+      .then(() => (document.fonts ? document.fonts.ready : undefined))
+      .then(paginateNarratives);
+  }
+
   // These depend on snap.unitSystem so must come after snap is declared.
   // thickness is canonical inches; spacing is canonical feet.
   // valueDp infers the user's intended precision from the canonical value.
@@ -297,6 +372,21 @@
     if (val === '' || val === undefined) return 'Not specified';
     return String(val);
   }
+
+  // ── Concrete Maturity Model (the default; stored as hydrationModel === null) ──
+  const CMM_NAME = 'Concrete Maturity Model (Schindler & Folliard)';
+  const TENSILE_PRESET_LABELS: Record<string, string> = {
+    mor: 'Modulus of rupture',
+    split: 'Splitting tensile',
+    custom: 'Custom'
+  };
+  function fmtStrengthPsi(psi: number | ''): string {
+    if (psi === '' || !Number.isFinite(psi)) return 'Not specified';
+    return us ? `${Math.round(psi).toLocaleString('en-US')} psi` : `${(psi * PSI_TO_MPA).toFixed(1)} MPa`;
+  }
+  $: cmmCurvePoints = snap.materials.strengthCurve.filter(
+    (p) => typeof p.ageDays === 'number' && typeof p.fcPsi === 'number'
+  ) as { ageDays: number; fcPsi: number }[];
 
   // ── Unit-aware display helpers for the analysis sections ──────────────────
   $: us = snap.unitSystem === 'us';
@@ -475,9 +565,20 @@
     ];
     if (hasWindCloud) o.push('environmentCharts');
     if (hasMoisturePage) o.push('moisture');
-    if (hasMaturity) o.push('maturityTheory', 'maturityCharts', 'maturityTable');
-    if (hasThermal) o.push('thermalTheory', 'thermalResults');
-    if (hasStress) o.push('stressTheory', 'stressParams', 'stressCharts', 'stressTable');
+    const theory = (base: string, key: NarrativeKey) =>
+      narrativePages[key].forEach((_, i) => o.push(narrativePageKey(base, i)));
+    if (hasMaturity) {
+      theory('maturityTheory', 'maturityTheory');
+      o.push('maturityCharts', 'maturityTable');
+    }
+    if (hasThermal) {
+      theory('thermalTheory', 'thermalGradientTheory');
+      o.push('thermalResults');
+    }
+    if (hasStress) {
+      theory('stressTheory', 'stressCreepTheory');
+      o.push('stressParams', 'stressCharts', 'stressTable');
+    }
     o.push('appendicesDivider');
     // One key per printed appendix-A page so the running numbers stay right
     // however many hours the weather series holds.
@@ -517,13 +618,6 @@
   })();
 
   // ── Offscreen Plotly chart capture ───────────────────────────────────────
-  // Maps hour 0 (blue) → hour 71 (red) across the thermal-gradient spectrum.
-  function hourColor(hour: number): string {
-    const t = hour / 71;
-    const hue = Math.round(240 * (1 - t));
-    return `hsl(${hue}, 90%, 45%)`;
-  }
-
   async function ensurePlotly() {
     if (!Plotly) {
       const mod = await import('plotly.js-dist-min');
@@ -743,23 +837,35 @@
           x: mat.map((r) => r.hour),
           y: mat.map((r) => (r.compressiveStrength === undefined ? null : toStress(r.compressiveStrength))),
           type: 'scatter', mode: 'lines', name: `Compressive strength (${strengthUnit})`,
-          line: { color: '#9ca3af', dash: 'dot', width: 1.5 }, yaxis: 'y2'
+          line: { color: '#6b7280', dash: 'dot', width: 1.5 }, yaxis: 'y2'
         });
       }
+      // Same axis treatment as the Hydration tab (TAC #80): each axis coloured
+      // like its line, both from zero, thousands separators.
+      const tickformat = us ? ',.0f' : ',.1f';
       next.strength = await capture(offStrength, strengthTraces, {
         ...baseLayout,
         title: { text: 'Tensile Strength vs Time', font: { size: 16 } },
         xaxis: { title: { text: 'Hours after placement' } },
-        yaxis: { title: { text: `Tensile strength (${strengthUnit})` } },
+        yaxis: {
+          title: { text: `Tensile strength (${strengthUnit})`, font: { color: '#16a34a' } },
+          tickfont: { color: '#16a34a' },
+          tickformat,
+          rangemode: 'tozero'
+        },
         showlegend: true,
         legend: { orientation: 'h', y: -0.2 },
         ...(hasCompressive
           ? {
-              margin: { t: 50, r: 78, b: 56, l: 78 },
+              margin: { t: 50, r: 90, b: 56, l: 78 },
               yaxis2: {
-                title: { text: `Compressive strength (${strengthUnit})` },
+                title: { text: `Compressive strength (${strengthUnit})`, font: { color: '#6b7280' } },
+                tickfont: { color: '#6b7280' },
+                tickformat,
+                rangemode: 'tozero',
                 overlaying: 'y',
-                side: 'right'
+                side: 'right',
+                showgrid: false
               }
             }
           : {})
@@ -779,19 +885,26 @@
         .filter((h) => h >= 0 && h < res.length)
         .sort((a, b) => a - b);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const traces: any[] = hours.map((h) => ({
+      const traces: any[] = hours.map((h, i) => ({
         x: res[h].temps.map((t) => tempDisplay(t)),
         y: depthsDisplay,
         type: 'scatter', mode: 'lines', name: `${h} h`,
-        line: { color: hourColor(h) }
+        line: { color: hourColor(h), dash: hourDash(i), width: 2 }
       }));
+      const allTemps = traces.flatMap((t) => t.x as number[]);
+      const { annotations, extraTopMargin } = hourLabelAnnotations(
+        hours.map((h, i) => ({ hour: h, surfaceTemp: traces[i].x[0], surfaceDepth: depthsDisplay[0] })),
+        allTemps.length ? Math.max(...allTemps) - Math.min(...allTemps) : 0
+      );
       next.thermal = await capture(offThermal, traces, {
         ...baseLayout,
         title: { text: 'Slab Temperature Gradient Over Time', font: { size: 16 } },
         xaxis: { title: { text: `Temperature (${tUnit})` } },
         yaxis: { title: { text: us ? 'Depth (in)' : 'Depth (mm)' }, autorange: 'reversed' },
-        legend: { title: { text: 'Hours after placement' } }
-      }, 1000, 480);
+        legend: { title: { text: 'Hours after placement' } },
+        annotations,
+        margin: { ...(baseLayout.margin ?? {}), t: 50 + extraTopMargin }
+      }, 1000, 480 + extraTopMargin);
     }
 
     // ── Stress charts ─────────────────────────────────────────────────────
@@ -1033,7 +1146,7 @@
         {/if}
       </div>
       <div class="cover-footer">
-        <p>Report generated using Pavement Cracking Tool website, developed by the Civil, Construction and Environmental Engineering Department at The University of Alabama. Roll Tide.</p>
+        <p>Generated with PCAST, an open-source federally funded research product. Results depend on the inputs and the environmental data recorded in this report; see the Disclaimer.</p>
       </div>
     </div>
 
@@ -1452,7 +1565,24 @@
             {@html hydrationModelEquations[modelId]}
           </div>
         {:else}
-          <p class="no-data-message" style="margin-top: 12pt;">No hydration model selected.</p>
+          <h3 class="section-subheading">Cement Hydration Model</h3>
+          <div class="info-grid">
+            <div class="info-row">
+              <span class="info-label">Model:</span>
+              <span class="info-value">{CMM_NAME} (default)</span>
+            </div>
+          </div>
+          <p class="narrative-note">
+            Exponential hydration model with cement-system-specific coefficients derived from the
+            w/cm, cement type and SCM listed above.
+            {#if hasMaturity}
+              Its equations and results are given in the Concrete Maturity &amp; Strength section
+              (page {pageNum.maturityTheory}).
+            {:else}
+              The model had not been run when this report was generated; run it on the Materials tab
+              to include its results.
+            {/if}
+          </p>
         {/if}
       </div>
       <div class="page-number"><span class="page-stamp">{FOOTER_STAMP}</span><p>{pageNum.materials}</p></div>
@@ -1527,7 +1657,65 @@
             <p class="no-data-message">Calculate the model in the Materials tab to show results here.</p>
           {/if}
         {:else}
-          <p class="no-data-message">No hydration model selected.</p>
+          <h3 class="section-subheading">Input Variables — {CMM_NAME}</h3>
+          <table class="hydration-table">
+            <thead>
+              <tr>
+                <th>Symbol</th>
+                <th>Description</th>
+                <th>Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="mono">w/cm</td>
+                <td>Water-to-cementitious ratio</td>
+                <td class="mono">{formatWaterCementRatio(snap.materials.waterCementRatio)}</td>
+              </tr>
+              <tr>
+                <td class="mono">—</td>
+                <td>Cement type / SCM</td>
+                <td class="mono">{formatValue(snap.materials.cementType)} / {formatValue(snap.materials.scm)}</td>
+              </tr>
+              <tr>
+                <td class="mono">T<sub>c</sub></td>
+                <td>Curing temperature (concrete temperature at placement)</td>
+                <td class="mono">{formatTemp(snap.projectInfo.deliveryTempF)}</td>
+              </tr>
+              {#if snap.materials.strengthInputMode === 'fc28'}
+                <tr>
+                  <td class="mono">f′<sub>c,28</sub></td>
+                  <td>28-day compressive strength</td>
+                  <td class="mono">{snap.materials.fc28Psi === '' ? 'Not specified (KIC-based strength used)' : fmtStrengthPsi(snap.materials.fc28Psi)}</td>
+                </tr>
+              {:else}
+                <tr>
+                  <td class="mono">f′<sub>c</sub>(t)</td>
+                  <td>Compressive strength development curve</td>
+                  <td class="mono">
+                    {#if cmmCurvePoints.length}
+                      {cmmCurvePoints.map((p) => `${p.ageDays} d: ${fmtStrengthPsi(p.fcPsi)}`).join('; ')}
+                    {:else}
+                      Not specified (KIC-based strength used)
+                    {/if}
+                  </td>
+                </tr>
+              {/if}
+              <tr>
+                <td class="mono">C</td>
+                <td>Tensile conversion, f<sub>t</sub> = C·√f′<sub>c</sub> (psi basis)</td>
+                <td class="mono">{TENSILE_PRESET_LABELS[snap.materials.tensilePreset] ?? snap.materials.tensilePreset} ({snap.materials.tensileCoeff})</td>
+              </tr>
+            </tbody>
+          </table>
+          {#if hasMaturity}
+            <p class="tbl-note">
+              Hourly results (equivalent age, degree of hydration, heat and strength) are given in the
+              Concrete Maturity &amp; Strength section (page {pageNum.maturityTheory}).
+            </p>
+          {:else}
+            <p class="no-data-message">Run the Concrete Maturity Model on the Materials tab to show results here.</p>
+          {/if}
         {/if}
       </div>
       <div class="page-number"><span class="page-stamp">{FOOTER_STAMP}</span><p>{pageNum.materialsCont}</p></div>
@@ -1830,9 +2018,10 @@
     <!-- ===================== CONCRETE MATURITY ===================== -->
     {#if hasMaturity}
       <!-- Maturity theory -->
+      {#each narrativePages.maturityTheory as html, i}
       <div class="page">
         <div class="page-content">
-          <h2 class="page-title">Concrete Maturity &amp; Early Strength</h2>
+          <h2 class="page-title">Concrete Maturity &amp; Early Strength{i > 0 ? " (cont'd)" : ''}</h2>
           <div class="title-rule"></div>
           <p class="module-stamp">
             Calculation module v{CALC_MODULES.maturity.version}, effective
@@ -1840,11 +2029,12 @@
           </p>
           <div class="narrative">
             <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-            {@html analysisNarratives.maturityTheory}
+            {@html html}
           </div>
         </div>
-        <div class="page-number"><span class="page-stamp">{FOOTER_STAMP}</span><p>{pageNum.maturityTheory}</p></div>
+        <div class="page-number"><span class="page-stamp">{FOOTER_STAMP}</span><p>{pageNum[narrativePageKey('maturityTheory', i)]}</p></div>
       </div>
+      {/each}
 
       <!-- Maturity charts -->
       <div class="page">
@@ -1906,9 +2096,10 @@
     <!-- ===================== THERMAL GRADIENT ===================== -->
     {#if hasThermal}
       <!-- Thermal theory -->
+      {#each narrativePages.thermalGradientTheory as html, i}
       <div class="page">
         <div class="page-content">
-          <h2 class="page-title">Thermal Gradient Analysis</h2>
+          <h2 class="page-title">Thermal Gradient Analysis{i > 0 ? " (cont'd)" : ''}</h2>
           <div class="title-rule"></div>
           <p class="module-stamp">
             Calculation module v{CALC_MODULES.thermal.version}, effective
@@ -1916,11 +2107,12 @@
           </p>
           <div class="narrative">
             <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-            {@html analysisNarratives.thermalGradientTheory}
+            {@html html}
           </div>
         </div>
-        <div class="page-number"><span class="page-stamp">{FOOTER_STAMP}</span><p>{pageNum.thermalTheory}</p></div>
+        <div class="page-number"><span class="page-stamp">{FOOTER_STAMP}</span><p>{pageNum[narrativePageKey('thermalTheory', i)]}</p></div>
       </div>
+      {/each}
 
       <!-- Thermal chart + table -->
       <div class="page">
@@ -1975,9 +2167,10 @@
     <!-- ===================== STRESS & CREEP ===================== -->
     {#if hasStress}
       <!-- Stress theory -->
+      {#each narrativePages.stressCreepTheory as html, i}
       <div class="page">
         <div class="page-content">
-          <h2 class="page-title">Early-Age Stress &amp; Creep Analysis</h2>
+          <h2 class="page-title">Early-Age Stress &amp; Creep Analysis{i > 0 ? " (cont'd)" : ''}</h2>
           <div class="title-rule"></div>
           <p class="module-stamp">
             Calculation module v{CALC_MODULES.stress.version}, effective
@@ -1985,11 +2178,12 @@
           </p>
           <div class="narrative">
             <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-            {@html analysisNarratives.stressCreepTheory}
+            {@html html}
           </div>
         </div>
-        <div class="page-number"><span class="page-stamp">{FOOTER_STAMP}</span><p>{pageNum.stressTheory}</p></div>
+        <div class="page-number"><span class="page-stamp">{FOOTER_STAMP}</span><p>{pageNum[narrativePageKey('stressTheory', i)]}</p></div>
       </div>
+      {/each}
 
       <!-- Stress parameters + first chart -->
       <div class="page">
@@ -2321,6 +2515,13 @@
   <div bind:this={offStressDev} style="width:1000px;height:400px;"></div>
   <div bind:this={offStressFibre} style="width:1000px;height:360px;"></div>
   <div bind:this={offStressKI} style="width:1000px;height:360px;"></div>
+  <!-- Narrative measurer: same width and type as a page's text column. -->
+  <div bind:this={narrativeMeasure} style="width:6.5in;">
+    {#each NARRATIVE_KEYS as key}
+      <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+      <div class="narrative narrative-measure" data-narrative={key}>{@html analysisNarratives[key] ?? ''}</div>
+    {/each}
+  </div>
 </div>
 
 <style>
@@ -2723,6 +2924,11 @@
     text-align: justify;
   }
 
+  .narrative-measure {
+    position: relative;
+    display: flow-root;
+  }
+
   .narrative :global(.katex-display) {
     margin: 8pt 0;
     font-size: 11pt;
@@ -2741,6 +2947,14 @@
      box. Named out of that collision and stated explicitly so no future utility
      class can reintroduce it. */
   .chart-caption,
+  .narrative-note {
+    font-family: Calibri, sans-serif;
+    font-size: 11pt;
+    color: #333;
+    margin: 10pt 0 0 0;
+    line-height: 1.45;
+  }
+
   .tbl-note {
     display: block;
     width: 100%;
