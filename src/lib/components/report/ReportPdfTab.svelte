@@ -808,7 +808,7 @@
       const hasStrength = strengthVals.some((v) => typeof v === 'number' && v > 0);
       const strengthDisplay = strengthVals.map((v) => (typeof v === 'number' ? toStress(v) : null));
 
-      // The unrelaxed elastic total is dropped, not merely de-emphasised: a
+      // The unrelaxed elastic total is dropped, not merely de-emphasized: a
       // static image has no legend to click, so leaving it in would flatten the
       // creep curves the cracking check turns on with no way to recover them.
       elasticStressHidden = swampsAxis(elasticTotals, [
@@ -822,7 +822,7 @@
         ...bands,
         { x: hours, y: elasticTotals, name: 'Elastic total', mode: 'lines', visible: elasticStressHidden ? 'legendonly' : true, line: { color: '#9ca3af', dash: 'dot', width: 1.5 } },
         { x: hours, y: creepTotals, name: 'Creep total', mode: 'lines', line: { color: '#2563eb', width: 2.5 } },
-        { x: hours, y: creepPeaks, name: 'Creep max-tensile face', mode: 'lines', line: { color: '#dc2626', width: 2.5 } }
+        { x: hours, y: creepPeaks, name: 'Creep stress, governing face', mode: 'lines', line: { color: '#dc2626', width: 2.5 } }
       ];
       if (hasStrength) {
         devTraces.push({
@@ -845,11 +845,11 @@
 
       next.stressFibre = await capture(offStressFibre, [
         ...bands,
-        { x: hours, y: creep.map((r) => toStress(r.creepStressTop)), name: 'Top fibre', mode: 'lines', line: { color: '#ea580c', width: 2.5 } },
-        { x: hours, y: creep.map((r) => toStress(r.creepStressBottom)), name: 'Bottom fibre', mode: 'lines', line: { color: '#0891b2', width: 2.5 } }
+        { x: hours, y: creep.map((r) => toStress(r.creepStressTop)), name: 'Top fiber', mode: 'lines', line: { color: '#ea580c', width: 2.5 } },
+        { x: hours, y: creep.map((r) => toStress(r.creepStressBottom)), name: 'Bottom fiber', mode: 'lines', line: { color: '#0891b2', width: 2.5 } }
       ], {
         ...baseLayout,
-        title: { text: 'Creep-Adjusted Extreme-Fibre Stress', font: { size: 16 } },
+        title: { text: 'Creep-Adjusted Extreme-Fiber Stress', font: { size: 16 } },
         xaxis: { title: { text: 'Hour after placement' } },
         yaxis: { title: { text: `Stress (${stressUnit}, tension +)` }, zeroline: true },
         legend: { orientation: 'h', y: -0.2 },
@@ -1032,7 +1032,7 @@
           This report was generated from the inputs recorded in the preceding sections. Its
           conclusions are conditional on those inputs and on the environmental data identified with
           them; changing either changes the result. Nothing in this report constitutes a
-          construction specification, an acceptance criterion, or a substitute for the judgement of
+          construction specification, an acceptance criterion, or a substitute for the judgment of
           a licensed engineer of record.
         </p>
 
@@ -1208,11 +1208,7 @@
             <span class="info-value">{formatHour(snap.projectInfo.startHour)}</span>
           </div>
           <div class="info-row">
-            <span class="info-label">Construction Start Temperature:</span>
-            <span class="info-value">{formatTemp(snap.projectInfo.startTempF)}</span>
-          </div>
-          <div class="info-row">
-            <span class="info-label">Concrete Delivery Temperature:</span>
+            <span class="info-label">Concrete Temperature at Placement:</span>
             <span class="info-value">{formatTemp(snap.projectInfo.deliveryTempF)}</span>
           </div>
         </div>
@@ -1457,7 +1453,7 @@
                 <span class="env-value">{formatIssuance(snap.forecastMeta)}</span>
               </p>
               <p class="env-caveat">
-                Forecast-driven results reflect a single predicted realisation and are valid only
+                Forecast-driven results reflect a single predicted realization and are valid only
                 for the issuance time shown above; NOAA reissues these grids roughly hourly.
                 {#if snap.forecastMeta.estimatedLeadingHours > 0}
                   The first {snap.forecastMeta.estimatedLeadingHours} hour(s) preceded the issued
@@ -1570,7 +1566,7 @@
           <h3 class="section-subheading">Plastic-Shrinkage Evaporation Check (ACI 305R)</h3>
           {#if !ev}
             <p class="no-data-message">
-              Not evaluated: no concrete delivery temperature was entered in Project Info.
+              Not evaluated: no concrete temperature at placement was entered in Project Info.
             </p>
           {:else if ev.peakRateKg === null}
             <p class="no-data-message">
@@ -1629,7 +1625,7 @@
               closed form of the ACI 305R nomograph, for the first {EVAP_WINDOW_HOURS} hours after
               placement.
               <strong>
-                The concrete temperature is taken as the delivery temperature entered in Project Info
+                The concrete temperature is taken as the concrete temperature at placement entered in Project Info
                 ({fmtOrDash(tempDisplay(ev.concreteTempC), 1)} {tUnit}) and held constant for every
                 hour.
               </strong>
@@ -1823,7 +1819,7 @@
             <tbody>
               <tr><td>Slab thickness</td><td class="mono">h</td><td class="mono num">{fmtFixed((snap.slabLayout.thickness as number) || 0, 2)} in</td></tr>
               <tr><td>Joint spacing</td><td class="mono">L</td><td class="mono num">{fmtFixed((snap.slabLayout.jointSpacing as number) || 0, 1)} ft</td></tr>
-              <tr><td>Analysis start (set time)</td><td class="mono">n₀</td><td class="mono num">{stressStartHour ?? '—'} hr</td></tr>
+              <tr><td>Analysis start (final set time)</td><td class="mono">n₀</td><td class="mono num">{stressStartHour ?? '—'} hr</td></tr>
               <tr><td>Mature elastic modulus</td><td class="mono">E</td><td class="mono num">{fmtFixed(snap.stressParams.matureModulusPsi, 0)} psi</td></tr>
               <tr><td>Ultimate degree of hydration</td><td class="mono">α<sub>u</sub></td><td class="mono num">{fmt(alphaUltimate)}</td></tr>
               <tr><td>Poisson's ratio</td><td class="mono">ν</td><td class="mono num">{fmt(snap.stressParams.poissonRatio)}</td></tr>
@@ -1836,7 +1832,7 @@
               {/if}
               <tr><td>Modulus of subgrade reaction{snap.stressParams.subgradeInput === 'k' ? '' : ' (AASHTO 1993: M_R ÷ 19.4, static)'}</td><td class="mono">k</td><td class="mono num">{fmtFixed(effectiveKValue(snap.stressParams), 0)} psi/in</td></tr>
               <tr><td>Slab–base friction</td><td class="mono">k<sub>h</sub></td><td class="mono num">{fmt(snap.stressParams.frictionCoefficient)} psi/in</td></tr>
-              <tr><td>Normalised saw-cut depth</td><td class="mono">a/h</td><td class="mono num">{snap.stressParams.sawcutNormalized === '' ? 'Free joint' : fmt(snap.stressParams.sawcutNormalized as number)}</td></tr>
+              <tr><td>Normalized saw-cut depth</td><td class="mono">a/h</td><td class="mono num">{snap.stressParams.sawcutNormalized === '' ? 'Free joint' : fmt(snap.stressParams.sawcutNormalized as number)}</td></tr>
               <tr><td>Creep coefficient</td><td class="mono">a₁</td><td class="mono num">{fmt(snap.stressParams.creepA1)}</td></tr>
             </tbody>
           </table>
@@ -1866,7 +1862,7 @@
                 <strong>Saw-cut timing inadequate.</strong> The creep-adjusted tensile demand reaches the tensile strength
                 ({fmtFixed(toStress(crackCheck.crackDemand ?? 0), 1)} vs {fmtFixed(toStress(crackCheck.crackStrength ?? 0), 1)} {stressUnit})
                 at hour <strong>{crackCheck.naturalCrackHour}</strong>{#if crackCheck.sawCutHour !== undefined}, {crackCheck.sawCutHour - (crackCheck.naturalCrackHour ?? 0)} hour(s) before the planned saw-cut at hour {crackCheck.sawCutHour}{/if}.
-                An uncontrolled transverse crack is predicted at that hour; from there the slab is analysed as a cracked, finite panel rather than a continuous infinite slab.
+                An uncontrolled transverse crack is predicted at that hour; from there the slab is analyzed as a cracked, finite panel rather than a continuous infinite slab.
               </p>
             {:else if crackCheck.verdict === 'ok'}
               <p class="callout">
@@ -1880,7 +1876,7 @@
               </p>
             {:else}
               <p class="callout">
-                <strong>Cracking check not applicable.</strong> The transverse joint is modelled as active for the whole window, so there is no
+                <strong>Cracking check not applicable.</strong> The transverse joint is modeled as active for the whole window, so there is no
                 continuous phase in which the slab could crack naturally.
               </p>
             {/if}
@@ -1896,6 +1892,13 @@
           {#if analysisCharts.stressDev}
             <div class="chart-block">
               <img src={analysisCharts.stressDev} alt="Stress Development and Cracking Risk" class="chart-image" />
+              <p class="chart-caption">
+                Governing face: the slab surface, top or bottom, in greater tension at that hour. The
+                top surface is in tension when the top is cooler than the bottom (typically
+                overnight), the bottom surface when the top is warmer (typically afternoon). Each hour
+                the larger creep-adjusted stress (tension positive) is compared with the tensile
+                strength.
+              </p>
               {#if firstCrackHour !== undefined}
                 <p class="chart-caption">
                   The red dashed line marks the first crack at hour <strong>{firstCrackHour}</strong> —
@@ -1931,8 +1934,8 @@
           <div class="title-rule"></div>
           {#if analysisCharts.stressFibre}
             <div class="chart-block">
-              <img src={analysisCharts.stressFibre} alt="Creep-Adjusted Extreme-Fibre Stress" class="chart-image" />
-              <p class="chart-caption">Top and bottom extreme-fibre stresses after creep relaxation. A crossing of the two curves marks a diurnal gradient reversal that shifts tension between faces.</p>
+              <img src={analysisCharts.stressFibre} alt="Creep-Adjusted Extreme-Fiber Stress" class="chart-image" />
+              <p class="chart-caption">Top and bottom extreme-fiber stresses after creep relaxation. A crossing of the two curves marks a diurnal gradient reversal that shifts tension between faces.</p>
             </div>
           {/if}
           {#if analysisCharts.stressKI}
@@ -1976,7 +1979,7 @@
                 <th class="num">σ creep ({stressUnit})</th>
                 <th class="num">σ top ({stressUnit})</th>
                 <th class="num">σ bottom ({stressUnit})</th>
-                <th class="num">σ max-tens ({stressUnit})</th>
+                <th class="num">σ governing face ({stressUnit})</th>
                 <th class="num">Kᵢ creep ({kiUnit})</th>
               </tr>
             </thead>
@@ -2302,7 +2305,7 @@
   }
 
   /* Version stamp on the running footer: a page photocopied out of the report
-     still says which calculations produced it. Sits left of the centred page
+     still says which calculations produced it. Sits left of the centered page
      number rather than displacing it. */
   .page-stamp {
     position: absolute;

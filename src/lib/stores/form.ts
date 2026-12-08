@@ -26,7 +26,6 @@ export const projectInfo = writable<ProjectInfoForm>({
   airportCode: '',
   date: todayISO,
   startHour: '',
-  startTempF: '',
   deliveryTempF: ''
 });
 
@@ -217,7 +216,7 @@ export type StressParamsForm = {
   frictionCoefficient: number;
   /** Fully-hydrated / 28-day elastic modulus (psi) */
   matureModulusPsi: number;
-  /** Normalised sawcut depth α = a/h (0–1); empty = free joint */
+  /** Normalized sawcut depth α = a/h (0–1); empty = free joint */
   sawcutNormalized: number | '';
   /** Creep coefficient multiplier a1 */
   creepA1: number;

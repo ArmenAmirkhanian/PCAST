@@ -18,12 +18,12 @@ export const IDW_POWER = 2;
 /**
  * Below this distance a station is treated as being at the site and its values
  * are used as-is. Avoids the 1/0 singularity and the numerically meaningless
- * weights of a station a few metres away.
+ * weights of a station a few meters away.
  */
 export const IDW_COINCIDENT_KM = 0.1;
 
 /**
- * Normalised weights for stations at the given distances (km). Sum to 1. If a
+ * Normalized weights for stations at the given distances (km). Sum to 1. If a
  * station is within `IDW_COINCIDENT_KM` the nearest such station gets weight 1.
  * Non-finite or negative distances get weight 0; if nothing is usable, all
  * weights are 0.
@@ -44,7 +44,7 @@ export function idwWeights(distancesKm: number[], power = IDW_POWER): number[] {
 }
 
 /**
- * Weighted mean of `values` using `weights`, renormalised over the entries
+ * Weighted mean of `values` using `weights`, renormalized over the entries
  * that are not null. Null when no weighted entry has a value.
  */
 export function weightedMean(values: (number | null)[], weights: number[]): number | null {

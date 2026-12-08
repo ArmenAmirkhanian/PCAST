@@ -30,7 +30,6 @@ const form = (patch: Partial<ProjectInfoForm>): ProjectInfoForm => ({
   airportCode: '',
   date: '2026-07-10',
   startHour: '06:00',
-  startTempF: '',
   deliveryTempF: '',
   ...patch
 });

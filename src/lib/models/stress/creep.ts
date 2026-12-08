@@ -45,7 +45,7 @@
  * A consequence worth flagging: M[i][j] = J[i][j]·E(tʹ_j) = 1 + χ·φ(t_i,tʹ_j)
  * exactly (E(tʹ_j) cancels the 1/E(tʹ_j) baked into J by construction), so B⁻¹
  * depends only on the *shape* of φ (a1, a2Scale, a2Rate) and χ — never on the
- * absolute aging-modulus profile used to normalise J. The 'creepModel' choice
+ * absolute aging-modulus profile used to normalize J. The 'creepModel' choice
  * of E(tʹ) (hydration/cebFip/aemm) therefore cannot change B⁻¹ or the
  * creep-adjusted stress on its own; only a genuine change to φ's shape or to χ
  * (the 'aemm' aging coefficient) does. This is a property of the pseudo-load
@@ -83,7 +83,7 @@ export const CEB_FIP_S: Record<CebFipCement, number> = {
 // ---------------------------------------------------------------------------
 
 /**
- * CEB-FIP MC90 / Eurocode 2 aging modulus, normalised by E₂₈.
+ * CEB-FIP MC90 / Eurocode 2 aging modulus, normalized by E₂₈.
  *
  *   β_cc(tʹ) = exp{ s·[1 − √(28/tʹ_days)] },   E(tʹ)/E₂₈ = √β_cc(tʹ)   (MC90)
  *

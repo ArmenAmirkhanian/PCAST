@@ -349,7 +349,7 @@ describe('buildPseudoLoadOperator (B⁻¹)', () => {
 
 describe('rate-type creep pipeline – physical sanity', () => {
   // Assemble the B⁻¹ → E·p → B pipeline directly (bypassing the beam geometry)
-  // to check the pure creep-compliance behaviour in isolation.
+  // to check the pure creep-compliance behavior in isolation.
   function creepAdjustedHistory(
     E: number[],
     raw: number[],

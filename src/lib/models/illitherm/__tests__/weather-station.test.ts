@@ -6,7 +6,7 @@
  *
  * Weather values are blended via Inverse-Distance Weighting (IDW, power=2):
  *   w_i  = 1 / d_i²          (d_i = Haversine distance in miles)
- *   W_i  = w_i / Σ w_j       (normalised weight)
+ *   W_i  = w_i / Σ w_j       (normalized weight)
  *
  * The test checks that the solver produces finite, physically plausible output
  * and prints a full summary table of stations, weights, weather, and results.

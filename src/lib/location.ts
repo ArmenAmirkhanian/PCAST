@@ -44,7 +44,7 @@ export function isLikelyInUS(lat: number, lon: number): boolean {
 }
 
 /**
- * Normalise what a user types as an airport code: trim and upper-case. A
+ * Normalize what a user types as an airport code: trim and upper-case. A
  * four-letter ICAO code such as "KTCL" needs no rewriting — it matches the
  * airport's `icao` field directly.
  */

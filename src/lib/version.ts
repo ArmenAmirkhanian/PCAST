@@ -39,7 +39,7 @@
  */
 
 /** Release version of the web application as a whole. Mirrors package.json. */
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.3.0';
 
 /**
  * Version of the design-calculation methodology — the number that makes a

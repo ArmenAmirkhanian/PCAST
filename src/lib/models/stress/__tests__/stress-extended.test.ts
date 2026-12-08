@@ -1,6 +1,6 @@
 /**
  * Tests for the additive theory-integration features:
- *   - signed top/bottom fibre stresses + creep transforms
+ *   - signed top/bottom fiber stresses + creep transforms
  *   - per-hour diagnostics (pseudo-temps, edge factor, solver flag)
  *   - hour-alignment validation
  *   - the buildStressInput helper (E(t) = E_mature·α/α_u, ΔT vs set reference)
@@ -41,10 +41,10 @@ const BASE_INPUT: StressModelInput = {
 };
 
 // ---------------------------------------------------------------------------
-// Signed extreme-fibre stresses
+// Signed extreme-fiber stresses
 // ---------------------------------------------------------------------------
 
-describe('runStressModel – signed top/bottom fibre stresses', () => {
+describe('runStressModel – signed top/bottom fiber stresses', () => {
   it('stressTop + stressBottom = 2·normalStress and difference = 2·bendingStress', () => {
     const out = runStressModel(BASE_INPUT);
     for (const r of out.hourlyResults) {
@@ -54,7 +54,7 @@ describe('runStressModel – signed top/bottom fibre stresses', () => {
     }
   });
 
-  it('totalStress equals stressTop (top-fibre convention preserved)', () => {
+  it('totalStress equals stressTop (top-fiber convention preserved)', () => {
     const out = runStressModel(BASE_INPUT);
     for (const r of out.hourlyResults) {
       expect(r.totalStress).toBeCloseTo(r.stressTop, 10);
@@ -351,7 +351,7 @@ describe('runStressModel – saw-cut timing regime', () => {
 
     // For an identical hour, the continuous (pre-cut) curling/axial demand must
     // not be smaller than the relieved jointed demand — the free edge + joint
-    // only relax stress. Compare the extreme-fibre magnitude per hour.
+    // only relax stress. Compare the extreme-fiber magnitude per hour.
     for (const r of out.hourlyResults.filter((x) => x.hour < cut)) {
       const j = jointed.hourlyResults.find((x) => x.hour === r.hour)!;
       const pre = Math.max(Math.abs(r.stressTop), Math.abs(r.stressBottom));

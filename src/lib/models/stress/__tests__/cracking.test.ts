@@ -56,7 +56,7 @@ const CRACKS_MIDWAY = 330;
 const NEVER_CRACKS = 5000;
 
 // ---------------------------------------------------------------------------
-// No strength data → legacy behaviour, check disabled
+// No strength data → legacy behavior, check disabled
 // ---------------------------------------------------------------------------
 
 describe('natural cracking – without strength data', () => {

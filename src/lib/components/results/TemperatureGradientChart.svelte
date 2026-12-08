@@ -76,6 +76,8 @@
       issues.push('Run the SQL lookup in the Environment tab to load weather data.');
     if (!$slabLayout.thickness)
       issues.push('Enter slab thickness in the Slab Layout tab.');
+    if (typeof $projectInfo.deliveryTempF !== 'number')
+      issues.push('Enter the concrete temperature at placement in the Project Info tab.');
     return issues;
   })();
 
@@ -109,10 +111,8 @@
     if (!weather.length || !slab.thickness) return null;
 
     const pi = $projectInfo;
-    const deliveryTempC = fToC(
-      typeof pi.deliveryTempF === 'number' ? pi.deliveryTempF :
-      typeof pi.startTempF    === 'number' ? pi.startTempF    : 73
-    );
+    if (typeof pi.deliveryTempF !== 'number') return null;
+    const deliveryTempC = fToC(pi.deliveryTempF);
 
     const thicknessM = (slab.thickness as number) * 0.0254;
 

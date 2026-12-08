@@ -24,7 +24,7 @@
  *
  *  • Tc is held at the **delivery temperature** from Project Info for every
  *    hour. The real surface temperature drifts with hydration and weather; the
- *    modelled surface temperature would need the thermal run first. Delivery
+ *    modeled surface temperature would need the thermal run first. Delivery
  *    temperature is the value a field engineer would put into the nomograph.
  *  • The nomograph expects wind at about 0.5 m (20 in.) above the surface. The
  *    weather data is measured or forecast at 10 m, where wind is stronger, so

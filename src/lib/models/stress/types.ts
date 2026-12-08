@@ -120,7 +120,7 @@ export interface HourlyInput {
    * cracking capacity the creep-adjusted tensile demand is checked against.
    *
    * When the demand reaches this value while the slab is still continuous (i.e.
-   * before the saw-cut), a natural crack forms: the slab stops being modelled
+   * before the saw-cut), a natural crack forms: the slab stops being modeled
    * as an infinite panel and becomes a cracked finite panel from that hour on
    * (see `SlabRegime` and `CrackingAssessment`).
    *
@@ -133,11 +133,11 @@ export interface HourlyInput {
 /** Full input bundle for the stress & creep runner */
 export interface StressModelInput {
   /**
-   * Index of the first hour to analyse (set time, n0 in VBA).
+   * Index of the first hour to analyze (set time, n0 in VBA).
    * Typically the concrete set time from the hydration model.
    */
   startHour: number;
-  /** Last hour to analyse (nf in VBA, default 72) */
+  /** Last hour to analyze (nf in VBA, default 72) */
   endHour?: number;
   slab: SlabProperties;
   /**
@@ -145,23 +145,23 @@ export interface StressModelInput {
    * at which the transverse saw-cut joint is created.
    *
    * For hours BEFORE this the panel is continuous — no joint and no free edge —
-   * so it is modelled as an infinite slab: thermal actions are fully restrained
+   * so it is modeled as an infinite slab: thermal actions are fully restrained
    * (maximum curling/axial stress) and the Mode-I stress intensity KI = 0. At
    * and after this hour the joint exists (free edge + sawcut compliance) and the
    * finite-panel beam-on-foundation analysis applies.
    *
-   * The infinite-slab idealisation only holds while the section is intact: if
+   * The infinite-slab idealization only holds while the section is intact: if
    * `hourlyInputs[].tensileStrength` is supplied and the creep-adjusted demand
    * reaches it first, the slab cracks naturally at that hour and is finite from
    * then on (`CrackingAssessment.verdict = 'crackedBeforeSawCut'`).
    *
    * Omitted ⇒ the joint is treated as present for the whole window (legacy
-   * behaviour; matches a slab that was already jointed before the analysis
+   * behavior; matches a slab that was already jointed before the analysis
    * begins).
    */
   sawCutHour?: number;
   /**
-   * Normalised sawcut depth α = sawcutDepth / slabThickness (dimensionless, 0–1).
+   * Normalized sawcut depth α = sawcutDepth / slabThickness (dimensionless, 0–1).
    * When provided the joint stiffness and stress-intensity coefficients are
    * computed from fracture-mechanics integrals (joint.ts).  Takes precedence
    * over the manual `joint` override below.
@@ -190,7 +190,7 @@ export interface StressModelInput {
  * Restraint regime that produced an hour's result.
  *
  *  • 'continuous' – no transverse discontinuity yet (before the saw-cut and
- *                   before any natural crack). Modelled as an infinite slab:
+ *                   before any natural crack). Modeled as an infinite slab:
  *                   thermal actions at their fully-restrained maxima, KI = 0.
  *  • 'jointed'    – the saw-cut joint exists: finite panel with a free edge and
  *                   the sawcut joint's compliance redistributing the actions.
@@ -232,10 +232,10 @@ export interface HourlyStressResult {
   normalStress: number;
   /** Total stress = normal + signed bending (psi) — equals stressTop */
   totalStress: number;
-  // --- Signed extreme-fibre stresses (explanation §23.3 / §30.3) ----------
-  /** Top-fibre stress = normalStress + bendingStress (psi, tension +) */
+  // --- Signed extreme-fiber stresses (explanation §23.3 / §30.3) ----------
+  /** Top-fiber stress = normalStress + bendingStress (psi, tension +) */
   stressTop: number;
-  /** Bottom-fibre stress = normalStress − bendingStress (psi, tension +) */
+  /** Bottom-fiber stress = normalStress − bendingStress (psi, tension +) */
   stressBottom: number;
   /** Most tensile of the two faces this hour = max(stressTop, stressBottom) */
   maxTensileStress: number;
@@ -259,9 +259,9 @@ export interface CreepStressResult {
   creepKI: number;
   /** Creep-adjusted total stress (psi) — B applied to totalStress history */
   creepTotalStress: number;
-  /** Creep-adjusted top-fibre stress (psi) — B applied to stressTop history */
+  /** Creep-adjusted top-fiber stress (psi) — B applied to stressTop history */
   creepStressTop: number;
-  /** Creep-adjusted bottom-fibre stress (psi) — B applied to stressBottom history */
+  /** Creep-adjusted bottom-fiber stress (psi) — B applied to stressBottom history */
   creepStressBottom: number;
   /** Most tensile creep-adjusted face = max(creepStressTop, creepStressBottom) */
   creepMaxTensile: number;
@@ -296,7 +296,7 @@ export type SawCutVerdict =
  *
  * A natural crack is declared at the first hour where the creep-adjusted tensile
  * demand (`creepMaxTensile`) reaches the tensile strength while the slab is still
- * continuous. From that hour the slab is no longer modelled as an infinite panel
+ * continuous. From that hour the slab is no longer modeled as an infinite panel
  * (see `SlabRegime` = 'cracked').
  */
 export interface CrackingAssessment {

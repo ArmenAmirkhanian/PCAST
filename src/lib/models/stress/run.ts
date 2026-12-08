@@ -334,14 +334,14 @@ export function runStressModel(input: StressModelInput): StressOutput {
       // Bradbury C = 1 limit and axial at complete friction restraint (zero on a
       // frictionless interface). These are the maxima the relieved jointed
       // analysis later relaxes below — and the demand the cracking check tests,
-      // because this idealisation only survives while the section is intact.
+      // because this idealization only survives while the section is intact.
       forceJ   = [0, 0];
       KI       = 0;
       stressB  = (E * cote * dt2) / 2;
       stressC1 = kh > 0 ? stressC0 : 0;
     }
 
-    // Signed extreme-fibre stresses (explanation §23.3).
+    // Signed extreme-fiber stresses (explanation §23.3).
     // The creep transform is applied to each signed face history separately so
     // that diurnal gradient reversals (which put tension on opposite faces) are
     // not collapsed into a single magnitude.
@@ -447,7 +447,7 @@ export function runStressModel(input: StressModelInput): StressOutput {
       }
 
       if (creepRow.creepMaxTensile >= strength) {
-        // The slab breaks here: the continuous (infinite-slab) idealisation has
+        // The slab breaks here: the continuous (infinite-slab) idealization has
         // run out of capacity, so a natural transverse crack forms and the panel
         // is finite from this hour on. Hour i is re-solved in the cracked regime
         // — the crack forms during this hour, so its own end-of-hour state is
@@ -465,7 +465,7 @@ export function runStressModel(input: StressModelInput): StressOutput {
         warnings.push(
           `Hour ${row.hour}: creep-adjusted tensile demand (${crackDemand.toFixed(1)} psi) ` +
           `reached the tensile strength (${strength.toFixed(1)} psi) while the slab was still ` +
-          `continuous — a natural crack forms and the slab is modelled as a cracked (finite) ` +
+          `continuous — a natural crack forms and the slab is modeled as a cracked (finite) ` +
           `panel from this hour on.`,
         );
         if (sawCutHour !== undefined && row.hour < sawCutHour) {

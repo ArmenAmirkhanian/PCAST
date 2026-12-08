@@ -1412,7 +1412,7 @@ issued value and flagged as estimated.`;
           <p class="font-semibold">Plastic-shrinkage evaporation check (ACI 305R)</p>
           {#if !evap}
             <p class="mt-1 text-xs text-gray-600">
-              Enter the concrete delivery temperature in Project Info to run this check.
+              Enter the concrete temperature at placement in Project Info to run this check.
             </p>
           {:else if evap.peakRateKg === null}
             <p class="mt-1 text-xs text-gray-600">
@@ -1444,11 +1444,11 @@ issued value and flagged as estimated.`;
               </p>
             </div>
             <p class="mt-2 text-xs text-gray-700">
-              <span class="font-semibold">Concrete temperature:</span> taken as the delivery
+              <span class="font-semibold">Concrete temperature:</span> taken as the concrete placement
               temperature from Project Info
               ({tempDisplay(evap.concreteTempC)?.toFixed(1)} {tempUnit}) and held constant for every
               hour. The real surface temperature changes as the concrete hydrates and responds to the
-              weather, so treat this as a screening estimate. A warmer slab than delivery temperature
+              weather, so treat this as a screening estimate. A slab warmer than its placement temperature
               evaporates faster.
             </p>
             <p class="mt-1 text-xs text-gray-600">

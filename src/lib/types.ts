@@ -22,8 +22,19 @@ export type ProjectInfoForm = {
   airportCode: string;  // FAA LID, IATA or ICAO identifier; airport mode
   date: string;         // yyyy-mm-dd; past dates allowed (normals only)
   startHour: string;    // "05:00" (24h, whole hours only)
-  startTempF: number|'';       // canonical internal units: °F
-  deliveryTempF: number|'';    // canonical internal units: °F
+  /**
+   * Temperature of the fresh concrete as placed at the start of paving
+   * (ASTM C1064, at discharge), canonical °F. Required: it is the initial
+   * concrete temperature of the thermal model, the curing temperature of the
+   * maturity/set-time model, and the concrete temperature of the ACI 305R
+   * evaporation check.
+   *
+   * There was also a "construction start temperature" here, used only as a
+   * fallback when this was blank. TAC comment G-51 found it ambiguous (it read
+   * as an air temperature, which comes from the weather data), so it was
+   * removed in v1.3.0.
+   */
+  deliveryTempF: number|'';
 };
 
 /** Project identification. Descriptive only: printed on the report, never read by a model. */

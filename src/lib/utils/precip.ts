@@ -4,7 +4,7 @@
  * Why this exists: the illitherm thermal model has no rainfall term. It carries
  * air temperature, wind and sky cover, so it cannot see evaporative cooling from
  * a wetted surface, the latent-heat sink of standing water, or the drop in
- * incoming radiation under a rain shaft. Once precipitation begins the modelled
+ * incoming radiation under a rain shaft. Once precipitation begins the modeled
  * slab temperatures — and therefore every stress, creep and cracking result
  * derived from them — stop tracking reality.
  *
@@ -25,7 +25,7 @@ export const RAIN_PROB_PCT = 50;
  * Quantitative precipitation (mm) above which an hour is treated as wet
  * regardless of probability.
  *
- * NWS quantises QPF to 0.254 mm (0.01 in) — that value is the smallest non-zero
+ * NWS quantizes QPF to 0.254 mm (0.01 in) — that value is the smallest non-zero
  * amount the grid can report, and it shows up against probabilities as low as
  * 15 %. Anything at or below one tick is therefore a trace, not a forecast of
  * rain, so the bar sits above it: 0.5 mm means the grid expects at least two

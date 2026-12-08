@@ -80,7 +80,7 @@
     ? !isLikelyInUS($projectLocation.latitude, $projectLocation.longitude)
     : false;
 
-  // Re-centre the map and fetch the nearest stations whenever the site moves.
+  // Re-center the map and fetch the nearest stations whenever the site moves.
   // Keyed on the coordinates so edits to the date or temperatures (which
   // rebuild the derived location object) do not refetch.
   let lastKey = '';
@@ -223,8 +223,27 @@
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
       <DateField />
       <HourSelect />
-      <TempField label="Construction Start Temperature" keyF="startTempF" />
-      <TempField label="Concrete Delivery Temperature" keyF="deliveryTempF" />
+      <TempField
+        label="Concrete Temperature at Placement"
+        keyF="deliveryTempF"
+        help="Temperature of the fresh concrete as delivered and placed when paving starts (ASTM C1064, at discharge). Not the air temperature, which comes from the weather data on the Environment tab. Required." />
+    </div>
+    <div class="rounded border bg-gray-50 p-3 text-xs text-gray-700 space-y-1">
+      <p class="font-medium">How this temperature is used, and how to estimate it ahead of time</p>
+      <p>
+        The analysis starts the slab at this temperature. It is the initial concrete temperature in
+        the thermal model, the curing temperature that sets the default final-set time and the
+        maturity calculation, and the concrete temperature in the plastic-shrinkage evaporation
+        check. It is held as a single value for the placement; the thermal model then tracks how the
+        slab temperature changes hour by hour.
+      </p>
+      <p>
+        Before the pour, estimate it from the ready-mix supplier (recent batch tickets or plant
+        records for the same mix and season), from recent placements on the project, or from the
+        project specification's placement-temperature limits. If you are unsure, run the analysis at
+        both ends of the expected range (for example, the specification's lower and upper limits)
+        to see how sensitive the result is.
+      </p>
     </div>
   </fieldset>
 

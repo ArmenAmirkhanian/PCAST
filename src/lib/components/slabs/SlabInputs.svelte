@@ -95,6 +95,13 @@
       placeholder={spacingPlaceholder(sys)}
       inputmode="decimal"
       on:change={onSpacingChange} />
+    <p class="text-xs text-gray-600">
+      The model analyzes one slab strip between two parallel joints, so it takes a single spacing.
+      Enter the transverse joint spacing (the panel length along the paving direction). If the
+      transverse and longitudinal spacings differ, enter the larger one. Longer panels develop
+      higher curling and friction stresses, so the larger spacing generally governs. To check the other
+      direction, re-run with the smaller spacing.
+    </p>
     {#if spacingConverted}
       <p class="text-xs text-red-600">Value automatically converted from {sysLabel(spacingEnteredInSys as UnitSystem)} system; may contain some conversion error.</p>
     {/if}

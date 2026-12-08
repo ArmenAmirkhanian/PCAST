@@ -406,7 +406,7 @@ export function interpolateCompressiveCurve(
 }
 
 /**
- * Validate a compressive-strength config and normalise it into the data needed
+ * Validate a compressive-strength config and normalize it into the data needed
  * by `runModel`. Returns null when the config cannot produce a usable strength
  * (caller should then fall back to the KIC strength).
  */

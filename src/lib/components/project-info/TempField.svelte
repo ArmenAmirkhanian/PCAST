@@ -4,7 +4,9 @@
   import type { ProjectInfoForm, UnitSystem } from '$lib/types';
 
   export let label = 'Temperature';
-  export let keyF: keyof Pick<ProjectInfoForm, 'startTempF'|'deliveryTempF'> = 'startTempF';
+  export let keyF: keyof Pick<ProjectInfoForm, 'deliveryTempF'> = 'deliveryTempF';
+  /** Optional guidance shown under the input. */
+  export let help = '';
 
   let sys: string;
   $: sys = $unitSystem;
@@ -37,6 +39,9 @@
          placeholder={sys === 'us' ? 'e.g., 72' : 'e.g., 22'}
          min={tempMin(sys as any)} max={tempMax(sys as any)} step={tempStep(sys as any)}
          bind:value={uiVal} on:change={onChange} />
+  {#if help}
+    <p class="text-xs text-gray-600">{help}</p>
+  {/if}
   {#if converted}
     <p class="text-xs text-red-600">Value automatically converted from {sysLabel(enteredInSys as UnitSystem)} system; may contain some conversion error.</p>
   {/if}

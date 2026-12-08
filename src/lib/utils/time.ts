@@ -14,7 +14,7 @@ export function localTodayISO(now: Date = new Date()): string {
 
 /**
  * Whether a `yyyy-mm-dd` date is before today in the browser's local
- * timezone. A past start can only be analysed with climate normals: NWS
+ * timezone. A past start can only be analyzed with climate normals: NWS
  * forecasts reach forward only.
  */
 export function isPastLocalDate(iso: string, now: Date = new Date()): boolean {

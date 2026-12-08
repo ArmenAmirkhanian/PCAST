@@ -1,7 +1,7 @@
 /**
  * Guardrails for the version metadata in $lib/version.ts.
  *
- * These do not test behaviour — they test that a version bump was finished.
+ * These do not test behavior — they test that a version bump was finished.
  * The failure mode this file exists to prevent is a calculation change that
  * ships with a stale version number, because a report stamped with the wrong
  * methodology version is worse than one stamped with none.

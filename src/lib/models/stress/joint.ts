@@ -8,7 +8,7 @@
  * directly from the closed-form SIF geometry functions (Tada / Paris & Irwin),
  * which is equivalent and avoids the need for an embedded table.
  *
- * Normalisation convention (consistent with BeamPrep VBA):
+ * Normalization convention (consistent with BeamPrep VBA):
  *   α = a / h   (dimensionless sawcut depth, 0 < α < 1)
  *
  * The four compliance coefficients yy(1..4) in the VBA satisfy:
@@ -26,7 +26,7 @@
 // ---------------------------------------------------------------------------
 
 /**
- * Normalised stress-intensity factor for an edge crack under uniform tensile
+ * Normalized stress-intensity factor for an edge crack under uniform tensile
  * (axial) stress.  KI = σ_n · √h · ft(α) where σ_n = P/(b·h).
  *
  * VBA variable: ft
@@ -42,7 +42,7 @@ export function sifAxial(alpha: number): number {
 }
 
 /**
- * Normalised stress-intensity factor for an edge crack under bending stress.
+ * Normalized stress-intensity factor for an edge crack under bending stress.
  * KI = σ_b · √h · fb(α) / 6  where σ_b = 6M/(b·h²), so
  * equivalently KI = M/(b·h^(3/2)) · fb(α).
  *
@@ -85,12 +85,12 @@ function integrate(f: (x: number) => number, upper: number, n = 400): number {
 
 export interface JointCoefficients {
   /**
-   * Normalised normal compliance coefficient: yy(1) = ∫₀^α ft² dξ.
+   * Normalized normal compliance coefficient: yy(1) = ∫₀^α ft² dξ.
    * Divide by E to obtain the actual compliance entry jointData(1,1).
    */
   normalCoeffOverE: number;
   /**
-   * Normalised rotational compliance coefficient: yy(4) = ∫₀^α fb² dξ.
+   * Normalized rotational compliance coefficient: yy(4) = ∫₀^α fb² dξ.
    * Divide by E to obtain the actual compliance entry jointData(2,2).
    */
   rotationalCoeffOverE: number;
@@ -103,7 +103,7 @@ export interface JointCoefficients {
 /**
  * Compute joint stiffness/compliance coefficients for a sawcut joint.
  *
- * @param sawcutNormalized  Normalised sawcut depth α = a / h  (dimensionless)
+ * @param sawcutNormalized  Normalized sawcut depth α = a / h  (dimensionless)
  * @param poissonRatio      Poisson's ratio ν
  * @param thickness         Slab thickness h (in)
  * @returns                 Coefficients ready for use in run.ts

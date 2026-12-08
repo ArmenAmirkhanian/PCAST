@@ -4,7 +4,7 @@
  * Converted from VBA Sub beamEL() and Sub horizontal1() in BeamModule.
  *
  * Coordinate system:
- *   - x = 0 at slab centre, x = L = jointSpacing/2 at the joint
+ *   - x = 0 at slab center, x = L = jointSpacing/2 at the joint
  *   - Non-dimensional coordinate: ξ = x / ℓ  (ℓ = radius of relative stiffness)
  */
 

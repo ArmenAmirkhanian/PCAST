@@ -47,9 +47,9 @@ For civil engineering applications, climate normals function analogously to repr
   liveForecastExplanation: `
 The live forecast option replaces the 30-year climate normals with NOAA's operational gridded forecast, published by the National Weather Service through the National Digital Forecast Database (NDFD). Rather than a station record, the NDFD is a continuous analysis field: forecaster-edited grids covering the United States at roughly 2.5 km resolution, from which the values at the project coordinates are read directly. The tool retrieves air temperature, wind speed, and sky cover for the 72 hours beginning at the specified construction start time, and converts them to the same units the thermal model consumes ($^{\\circ}\\mathrm{C}$, m/s, and percent cloud cover).
 
-The distinction from climate normals is fundamental and affects how the results should be read. A climate normal is a statistical expectation: the temperature that *typically* occurs at that hour and place, carrying no information about the specific day being analysed. A forecast is a single deterministic realisation: the temperature the atmosphere is currently predicted to produce on that specific day. Normals therefore describe a representative design condition, while the forecast describes an operational one. A slab analysed against normals answers "is this detail generally sound here in August?"; the same slab analysed against the forecast answers "should we place this Thursday morning?"
+The distinction from climate normals is fundamental and affects how the results should be read. A climate normal is a statistical expectation: the temperature that *typically* occurs at that hour and place, carrying no information about the specific day being analyzed. A forecast is a single deterministic realization: the temperature the atmosphere is currently predicted to produce on that specific day. Normals therefore describe a representative design condition, while the forecast describes an operational one. A slab analyzed against normals answers "is this detail generally sound here in August?"; the same slab analyzed against the forecast answers "should we place this Thursday morning?"
 
-Because forecast skill decays rapidly at hourly resolution, the option is restricted to a construction start date of today or tomorrow. Beyond roughly three days, the hour-by-hour structure that drives thermal gradient development — the timing of the diurnal peak, the overnight minimum, the passage of cloud cover — is no longer resolved with useful confidence, and the climatological expectation becomes the better estimator. The forecast horizon and the tool's 72-hour analysis window are matched deliberately so that every modelled hour is covered by issued forecast data.
+Because forecast skill decays rapidly at hourly resolution, the option is restricted to a construction start date of today or tomorrow. Beyond roughly three days, the hour-by-hour structure that drives thermal gradient development — the timing of the diurnal peak, the overnight minimum, the passage of cloud cover — is no longer resolved with useful confidence, and the climatological expectation becomes the better estimator. The forecast horizon and the tool's 72-hour analysis window are matched deliberately so that every modeled hour is covered by issued forecast data.
 
 Two consequences follow for interpretation. First, forecast-driven results are perishable: NOAA reissues the grids roughly hourly, so an analysis run against a forecast is valid only for the issuance time recorded with it, and should be re-run if conditions are revised. Second, when the construction start time has already passed at the moment of the lookup, the leading hours are not available from the forecast and are held at the earliest issued value; those hours are flagged in the hourly table and should be treated as an approximation rather than a prediction.
 `.trim()
@@ -71,7 +71,7 @@ Because hydration is a thermally activated reaction, clock time is first convert
 
 $$t_e = \\sum \\exp\\!\\left[-\\frac{E_a}{R}\\left(\\frac{1}{T_c+273}-\\frac{1}{T_r+273}\\right)\\right]\\Delta t$$
 
-where $E_a$ is the activation energy (J/mol), $R = 8.314\\,\\mathrm{J/mol\\cdot K}$ is the gas constant, $T_c$ is the curing temperature (taken from the concrete delivery temperature on the Project Information tab, in $^{\\circ}\\mathrm{C}$), and $\\Delta t = 1\\,\\mathrm{h}$.
+where $E_a$ is the activation energy (J/mol), $R = 8.314\\,\\mathrm{J/mol\\cdot K}$ is the gas constant, $T_c$ is the curing temperature (taken from the concrete temperature at placement on the Project Information tab, in $^{\\circ}\\mathrm{C}$), and $\\Delta t = 1\\,\\mathrm{h}$.
 
 The degree of hydration $\\alpha$ then follows the exponential maturity function
 
@@ -93,7 +93,7 @@ where $a$ is the effective notch depth (a fixed fraction of the slab/saw-cut dep
 `.trim(),
 
   thermalGradientTheory: `
-The thermal-gradient analysis computes the temperature profile through the slab depth for each of the first 72 hours after placement using the illitherm one-dimensional finite-element heat-transfer model. The slab is discretised through its thickness and the transient heat-conduction equation is integrated forward in time,
+The thermal-gradient analysis computes the temperature profile through the slab depth for each of the first 72 hours after placement using the illitherm one-dimensional finite-element heat-transfer model. The slab is discretized through its thickness and the transient heat-conduction equation is integrated forward in time,
 
 $$\\rho c_p\\,\\frac{\\partial T}{\\partial t} = \\frac{\\partial}{\\partial z}\\!\\left(k\\,\\frac{\\partial T}{\\partial z}\\right) + Q_h$$
 
@@ -107,7 +107,7 @@ The figure below plots the computed temperature against depth, with the slab sur
 `.trim(),
 
   stressCreepTheory: `
-The stress analysis evaluates whether early-age thermal movements generate enough tension to crack the slab before the saw-cut joint activates. The slab panel is modelled as a beam resting on a Winkler (spring) foundation with a transverse joint at the panel end.
+The stress analysis evaluates whether early-age thermal movements generate enough tension to crack the slab before the saw-cut joint activates. The slab panel is modeled as a beam resting on a Winkler (spring) foundation with a transverse joint at the panel end.
 
 The flexural response is governed by the radius of relative stiffness
 
@@ -115,11 +115,11 @@ $$\\ell = \\left[\\frac{E\\,h^3}{12\\,(1-\\nu^2)\\,k}\\right]^{1/4}$$
 
 where $E$ is the age-dependent elastic modulus, $h$ the slab thickness, $\\nu$ Poisson's ratio and $k$ the modulus of subgrade reaction. The modulus develops with hydration as $E(t) = E_{\\mathrm{mature}}\\,\\alpha(t)/\\alpha_u$, which links the stress model directly to the maturity result.
 
-Two thermal actions are applied each hour, both measured relative to the stress-free state at set time. The uniform temperature change $\\Delta T_c$ (through-thickness mean) is restrained by slab–base friction, producing an axial stress governed by $\\beta=\\sqrt{k_h/(h\\,E')}$. The gradient $\\Delta T_g$ (top minus bottom) curls the slab, producing a bending moment whose fully-restrained value is reduced by a finite-length edge-bending factor and redistributed through the joint by a $2\\times2$ compatibility solution. The more tensile of the two extreme fibres is tracked as the cracking demand.
+Two thermal actions are applied each hour, both measured relative to the stress-free state at final set (ASTM C403), entered on the Stress tab or defaulted from the cement system and concrete placement temperature. The uniform temperature change $\\Delta T_c$ (through-thickness mean) is restrained by slab–base friction, producing an axial stress governed by $\\beta=\\sqrt{k_h/(h\\,E')}$. The gradient $\\Delta T_g$ (top minus bottom) curls the slab, producing a bending moment whose fully-restrained value is reduced by a finite-length edge-bending factor and redistributed through the joint by a $2\\times2$ compatibility solution. The more tensile of the two extreme fibers is tracked as the cracking demand.
 
-The joint does not exist until the slab is saw-cut. Before the saw-cut time the panel is continuous and is modelled as an infinite slab: there is no free edge to relieve curling and no joint to redistribute force, so both thermal actions act at their fully-restrained maxima and $K_I=0$. From the saw-cut hour onward the transverse joint is active, the finite-length edge relief and joint compatibility apply, and the joint spacing influences the result. The saw-cut hour is derived from the placement time (Project Info) and the expected saw-cutting time (Slab Layout). This makes the analysis a direct test of whether the early-age thermal tension cracks the slab before the joint is cut.
+The joint does not exist until the slab is saw-cut. Before the saw-cut time the panel is continuous and is modeled as an infinite slab: there is no free edge to relieve curling and no joint to redistribute force, so both thermal actions act at their fully-restrained maxima and $K_I=0$. From the saw-cut hour onward the transverse joint is active, the finite-length edge relief and joint compatibility apply, and the joint spacing influences the result. The saw-cut hour is derived from the placement time (Project Info) and the expected saw-cutting time (Slab Layout). This makes the analysis a direct test of whether the early-age thermal tension cracks the slab before the joint is cut.
 
-That infinite-slab idealisation only holds while the section is intact. Concrete cannot carry more tension than it has, so each hour the creep-adjusted demand on the more tensile fibre is checked against the maturity-based tensile strength $f_t(t)$, and at the first hour where
+That infinite-slab idealization only holds while the section is intact. Concrete cannot carry more tension than it has, so each hour the creep-adjusted demand on the more tensile fiber is checked against the maturity-based tensile strength $f_t(t)$, and at the first hour where
 
 $$\\sigma_{\\max}(t)\\;\\ge\\;f_t(t)$$
 
@@ -127,7 +127,7 @@ while the slab is still continuous, a natural (uncontrolled) transverse crack is
 
 Because the crack forms where the section is weakest — taken to be the location the joint was to be cut — the post-crack panel length is the specified joint spacing. The model forms a single crack and does not subdivide the panel further, so hours where the relieved slab still reaches its strength are reported as a warning that additional cracking is expected. Comparing the natural-crack hour with the proposed saw-cut hour is what the tool reports as its verdict: a saw-cut that precedes the crack controls the crack location, while one that follows it does not.
 
-When a saw-cut is specified, its normalised depth $\\alpha=a/h$ fixes the joint stiffness and the Mode-I stress-intensity factor $K_I$ through fracture-mechanics geometry functions; $K_I$ is zero for a free (uncut) joint.
+When a saw-cut is specified, its normalized depth $\\alpha=a/h$ fixes the joint stiffness and the Mode-I stress-intensity factor $K_I$ through fracture-mechanics geometry functions; $K_I$ is zero for a free (uncut) joint.
 
 Concrete relaxes rather than responding purely elastically at early age, so a rate-type creep formulation is applied via a Riesz transformation. A creep-compliance matrix $J(t,t')$ is assembled and reduced to a lower-triangular operator $B$ and its inverse $B^{-1}$. The temperature load history is pre-multiplied by $B^{-1}$ to give the pseudo-temperatures ($\\Delta T_c^{*}$, $\\Delta T_g^{*}$) used in the elastic analysis, and the resulting elastic stresses are post-multiplied by $B$ to recover the creep-relaxed stresses. Because $B$ is lower triangular, the relaxed stress at hour $t$ depends only on the elastic history up to $t$; the analysis is therefore marched hour by hour, with the cracking check applied to each relaxed stress as it is produced, so that breaking the slab at one hour changes the hours that follow without disturbing those already computed.
 `.trim(),

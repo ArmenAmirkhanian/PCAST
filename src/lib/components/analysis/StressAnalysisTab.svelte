@@ -94,12 +94,17 @@
   let issues: string[] = [];
   let notes: string[] = [];
 
-  // ── Set time (elapsed hours after placement) — default from maturity model.
+  // ── Final set time (elapsed hours after placement) — default from the
+  // cement-system × curing-temperature table in the maturity model. It is the
+  // stress-free origin: the hour from which the slab carries stress and gains
+  // tensile strength, which is final set (ASTM C403), not initial set.
   // Pure so the reactive seed below can track its $materials/$projectInfo deps
   // (a function body's store reads are NOT tracked by a `$:` that just calls it).
+  /** Curing temperature assumed for the default before a placement temperature is entered. */
+  const SET_TIME_FALLBACK_F = 73;
   function computeSetHour(
     mat: { cementType: string; scm: string },
-    proj: { deliveryTempF: number | ''; startTempF: number | '' }
+    proj: { deliveryTempF: number | '' }
   ): number {
     try {
       const ct: CementType =
@@ -115,11 +120,7 @@
       const scmType = scmMap[mat.scm] ?? 'None';
       const systemKey = resolveCementSystem(ct, scmType);
       const curingF =
-        typeof proj.deliveryTempF === 'number'
-          ? proj.deliveryTempF
-          : typeof proj.startTempF === 'number'
-            ? proj.startTempF
-            : 73;
+        typeof proj.deliveryTempF === 'number' ? proj.deliveryTempF : SET_TIME_FALLBACK_F;
       const curingC = (curingF - 32) * (5 / 9);
       return getSetTimeHours(systemKey, curingC);
     } catch {
@@ -266,7 +267,7 @@
   /**
    * Would plotting `reference` alongside `primary` stretch the y-axis well past
    * what the primary curves need? Measured on the combined spread rather than
-   * the reference's own, so a curve that merely sits far off-centre counts too.
+   * the reference's own, so a curve that merely sits far off-center counts too.
    */
   function swampsAxis(reference: number[], primary: (number | null | undefined)[]): boolean {
     const primarySpan = span(primary);
@@ -377,7 +378,7 @@
    */
   function rainTraces(): Data[] {
     return rainSpans.map((p, i) => {
-      // A weather row at hour h describes the hour centred on that mark, so the
+      // A weather row at hour h describes the hour centered on that mark, so the
       // band reaches half an hour either side of the wet run.
       const x0 = p.startHour - 0.5;
       const x1 = p.endHour + 0.5;
@@ -458,7 +459,7 @@
         {
           x: hours,
           y: creepPeaks,
-          name: 'Creep max-tensile face',
+          name: 'Creep stress, governing face',
           mode: 'lines',
           line: { color: '#dc2626', width: 2 }
         } as Data
@@ -489,7 +490,7 @@
       );
     }
 
-    // ── Chart 2: top vs bottom fibre (creep-adjusted) ────────────────────
+    // ── Chart 2: top vs bottom fiber (creep-adjusted) ────────────────────
     if (chartFibre) {
       await Plotly.react(
         chartFibre,
@@ -498,21 +499,21 @@
           {
             x: hours,
             y: creep.map((r) => toStress(r.creepStressTop)),
-            name: 'Top fibre',
+            name: 'Top fiber',
             mode: 'lines',
             line: { color: '#ea580c', width: 2 }
           } as Data,
           {
             x: hours,
             y: creep.map((r) => toStress(r.creepStressBottom)),
-            name: 'Bottom fibre',
+            name: 'Bottom fiber',
             mode: 'lines',
             line: { color: '#0891b2', width: 2 }
           } as Data
         ],
         {
           ...baseLayout,
-          title: { text: 'Creep-Adjusted Extreme-Fibre Stress', font: { size: 15 } },
+          title: { text: 'Creep-Adjusted Extreme-Fiber Stress', font: { size: 15 } },
           xaxis: { title: { text: 'Hour after placement' } },
           yaxis: { title: { text: `Stress (${stressUnit}, tension +)` }, zeroline: true },
           ...rainLayout,
@@ -694,22 +695,40 @@
       and joint spacing ({fmt(($slabLayout.jointSpacing as number) || 0, 1)} ft) are taken from the
       Slab Layout tab.
       {#if sawCutHourIndex !== undefined}
-        The slab is modelled as continuous (infinite, fully restrained) until the saw-cut
+        The slab is modeled as continuous (infinite, fully restrained) until the saw-cut
         (clock {$slabLayout.sawCutHour}) at <strong>hour {sawCutHourIndex}</strong>, then jointed —
         joint spacing only affects the result once the joint exists. If the creep-adjusted tensile
         demand reaches the maturity-based tensile strength first, the slab cracks naturally at that
-        hour and is analysed as a cracked (finite) panel from then on.
+        hour and is analyzed as a cracked (finite) panel from then on.
       {:else}
         Set the placement time (Project Info) and saw-cut time (Slab Layout) to model the
-        continuous-until-cut behaviour; otherwise the joint is treated as active throughout.
+        continuous-until-cut behavior; otherwise the joint is treated as active throughout.
       {/if}
     </p>
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       <label class="flex flex-col gap-1 text-sm">
-        <span class="font-medium">Set time (hr)</span>
+        <span class="font-medium">Final set time (hr after placement)</span>
         <input type="number" min="1" max="71" step="1" class="rounded-lg border p-2"
           bind:value={setHour} on:input={() => (userTouchedSetHour = true)} />
-        <span class="text-xs text-gray-500">Creep loading-age origin (≥ 1 h)</span>
+        <span class="text-xs text-gray-500">
+          Enter <strong>final</strong> set (ASTM C403), not initial set. The slab is taken as
+          stress-free at this hour: stress, creep and tensile strength are counted from it.
+        </span>
+        {#if userTouchedSetHour && setHour !== smartSetHour}
+          <span class="text-xs text-amber-700">
+            User-entered. The default for this mix is {smartSetHour} h.
+            <button type="button" class="text-blue-600 underline"
+              on:click={() => { userTouchedSetHour = false; setHour = smartSetHour; }}>Reset to default</button>
+          </span>
+        {:else}
+          <span class="text-xs text-gray-500">
+            Default, filled in automatically from the cement type and SCM (Materials tab) and the
+            concrete temperature at placement{typeof $projectInfo.deliveryTempF === 'number'
+              ? ''
+              : ` (not yet entered; ${SET_TIME_FALLBACK_F} °F assumed)`}. Replace it with a measured
+            or supplier value if you have one.
+          </span>
+        {/if}
       </label>
       <label class="flex flex-col gap-1 text-sm">
         <span class="font-medium">Mature modulus E (psi)</span>
@@ -783,14 +802,28 @@
           on:change={(e) => updateStressParams({ frictionCoefficient: +(e.currentTarget as HTMLInputElement).value })} />
       </label>
       <label class="flex flex-col gap-1 text-sm">
-        <span class="font-medium">Sawcut depth α = a/h</span>
+        <span class="font-medium">Saw-cut depth ratio α = a/h</span>
         <input type="number" min="0" max="0.7" step="0.01" class="rounded-lg border p-2"
+          placeholder="e.g., 0.25 or 0.33"
           value={$stressParams.sawcutNormalized}
           on:change={(e) => {
             const v = (e.currentTarget as HTMLInputElement).value;
             updateStressParams({ sawcutNormalized: v === '' ? '' : +v });
           }} />
-        <span class="text-xs text-gray-500">Blank = free joint</span>
+        <span class="text-xs text-gray-500">
+          The cut depth <em>a</em> as a fraction of slab thickness <em>h</em> (a decimal, not a
+          length). Typical values: 0.25 (cut to one-quarter depth, D/4, common for conventional
+          saws) and 0.33 (D/3, often specified on stabilized bases or for longitudinal joints).
+          Valid range 0–0.7. Leave blank for a free joint with no cut.
+        </span>
+        {#if typeof $stressParams.sawcutNormalized === 'number' && $stressParams.sawcutNormalized > 0 && typeof $slabLayout.thickness === 'number' && $slabLayout.thickness > 0}
+          {@const cutIn = $stressParams.sawcutNormalized * $slabLayout.thickness}
+          <span class="text-xs text-gray-700">
+            = {sys === 'us' ? `${cutIn.toFixed(2)} in` : `${(cutIn * 25.4).toFixed(0)} mm`} cut in
+            a {sys === 'us' ? `${$slabLayout.thickness.toFixed(1)} in` : `${($slabLayout.thickness * 25.4).toFixed(0)} mm`}
+            slab.
+          </span>
+        {/if}
       </label>
       <label class="flex flex-col gap-1 text-sm">
         <span class="font-medium">Creep coefficient a₁</span>
@@ -925,7 +958,7 @@
           {/if}
           This analysis models thermal stress only. It does not capture plastic-shrinkage cracking,
           which forms before the stresses below develop. Concrete temperature is taken as the
-          delivery temperature. See the Environment tab for the hourly check.
+          concrete temperature at placement. See the Environment tab for the hourly check.
         </p>
       </div>
     {/if}
@@ -956,7 +989,7 @@
                 >{cracking.sawCutHour - (cracking.naturalCrackHour ?? 0)} h before the planned
                 saw-cut at hour {cracking.sawCutHour}</strong
               >{/if}. An uncontrolled transverse crack forms there: from that hour the slab is
-            analysed as a cracked, finite panel (axial restraint released, K<sub>ᵢ</sub> = 0), not as
+            analyzed as a cracked, finite panel (axial restraint released, K<sub>ᵢ</sub> = 0), not as
             a continuous infinite slab. Saw-cut earlier, shorten the joint spacing, or reduce the
             early-age temperature drop.
           </p>
@@ -974,7 +1007,7 @@
             own.
             {#if cracking.sawCutHour !== undefined && lastHour !== null && cracking.sawCutHour > lastHour}
               Note the saw-cut hour falls outside the {lastHour}-hour analysis window — no cracking
-              occurs within the window analysed.
+              occurs within the window analyzed.
             {/if}
           </p>
         </div>
@@ -993,7 +1026,7 @@
         <div class="rounded-lg border border-sky-300 bg-sky-50 p-4 text-sm text-sky-900">
           <p class="font-semibold">No pre-cut window to assess.</p>
           <p class="mt-1">
-            The joint is modelled as active for the whole window (no saw-cut time, or it falls at or
+            The joint is modeled as active for the whole window (no saw-cut time, or it falls at or
             before the set time), so there is no continuous phase in which the slab could crack
             naturally. Set the placement time (Project Info) and saw-cut time (Slab Layout) to test
             the saw-cut timing.
@@ -1012,6 +1045,13 @@
 
     <div class="rounded-lg border bg-white p-4 shadow-sm">
       <div class="h-[360px] w-full" bind:this={chartStress}></div>
+      <p class="mt-2 text-xs text-gray-600">
+        <strong>Governing face:</strong> the slab surface, top or bottom, in greater tension at that
+        hour. When the top of the slab is cooler than the bottom (typically overnight), curling puts
+        the top surface in tension. When the top is warmer (typically afternoon), the bottom surface
+        is in tension. Each hour the larger of the two creep-adjusted stresses (tension positive) is
+        compared with the tensile strength. Both faces are plotted separately in the next chart.
+      </p>
       {#if firstCrackHour !== undefined}
         <p class="mt-2 text-xs text-gray-500">
           The red dashed line marks the first crack at hour <strong>{firstCrackHour}</strong> —
@@ -1038,7 +1078,7 @@
     <div class="rounded-lg border bg-white p-4 shadow-sm">
       <div class="h-[360px] w-full" bind:this={chartFibre}></div>
       <p class="mt-2 text-xs text-gray-500">
-        Top and bottom extreme-fibre stresses after creep relaxation. Crossing of the two
+        Top and bottom extreme-fiber stresses after creep relaxation. Crossing of the two
         curves indicates a diurnal gradient reversal that shifts tension between faces.
       </p>
     </div>
@@ -1078,7 +1118,7 @@
               <th class="border-b px-3 py-2 text-right font-medium text-gray-600">σ creep ({stressUnit})</th>
               <th class="border-b px-3 py-2 text-right font-medium text-gray-600">σ top ({stressUnit})</th>
               <th class="border-b px-3 py-2 text-right font-medium text-gray-600">σ bottom ({stressUnit})</th>
-              <th class="border-b px-3 py-2 text-right font-medium text-gray-600">σ max-tens ({stressUnit})</th>
+              <th class="border-b px-3 py-2 text-right font-medium text-gray-600">σ governing face ({stressUnit})</th>
               <th class="border-b px-3 py-2 text-right font-medium text-gray-600">f<sub>t</sub> ({stressUnit})</th>
               <th class="border-b px-3 py-2 text-right font-medium text-gray-600">σ/f<sub>t</sub></th>
               <th class="border-b px-3 py-2 text-left font-medium text-gray-600">Regime</th>

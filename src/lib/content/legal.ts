@@ -7,7 +7,7 @@
  * render from here rather than each carrying its own wording.
  */
 
-/** A sentence with one italicised span in the middle. */
+/** A sentence with one italicized span in the middle. */
 export type EmphasisedParagraph = {
   before: string;
   emphasis: string;
@@ -84,7 +84,7 @@ export const DATA_SOURCES: { label: string; value: string }[] = [
     label: 'Live forecast',
     value:
       'NOAA National Weather Service gridded forecast API (api.weather.gov). A forecast is a ' +
-      'single predicted realisation and is valid only for the issuance time recorded with the ' +
+      'single predicted realization and is valid only for the issuance time recorded with the ' +
       'analysis.'
   },
   {

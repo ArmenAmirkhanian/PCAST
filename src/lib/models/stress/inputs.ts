@@ -54,9 +54,9 @@ export interface ThermalRowLike {
 }
 
 export interface BuildStressInputArgs {
-  /** Set time (h) — first analysed hour and creep loading-age origin. */
+  /** Set time (h) — first analyzed hour and creep loading-age origin. */
   startHour: number;
-  /** Last analysed hour (default 72, clamped to available thermal data). */
+  /** Last analyzed hour (default 72, clamped to available thermal data). */
   endHour?: number;
   slab: {
     /** Slab thickness (in) */
@@ -74,13 +74,13 @@ export interface BuildStressInputArgs {
   };
   /** Fully-hydrated / 28-day elastic modulus (psi). */
   matureModulusPsi: number;
-  /** Ultimate degree of hydration α_u used to normalise α(t). */
+  /** Ultimate degree of hydration α_u used to normalize α(t). */
   alphaUltimate: number;
-  /** Normalised sawcut depth α = a/h (dimensionless, optional). */
+  /** Normalized sawcut depth α = a/h (dimensionless, optional). */
   sawcutNormalized?: number;
   /**
    * Hour index (1 = placement) at which the saw-cut joint is created. Before
-   * this hour the slab is modelled as continuous (infinite); at/after it the
+   * this hour the slab is modeled as continuous (infinite); at/after it the
    * transverse joint is active. Omit to model the joint as present throughout.
    */
   sawCutHour?: number;
@@ -173,7 +173,7 @@ export function buildStressInput(args: BuildStressInputArgs): BuildStressInputRe
   if (args.sawcutNormalized !== undefined) {
     const s = args.sawcutNormalized;
     if (!Number.isFinite(s) || s <= 0) {
-      notes.push('Sawcut depth α ≤ 0 — modelled as a free (open) joint.');
+      notes.push('Sawcut depth α ≤ 0 — modeled as a free (open) joint.');
     } else if (s > 0.7) {
       issues.push(`Sawcut depth α = ${s} is out of range; must be between 0 and 0.7.`);
     } else {
@@ -214,20 +214,20 @@ export function buildStressInput(args: BuildStressInputArgs): BuildStressInputRe
     effectiveSawCutHour = Math.round(args.sawCutHour);
     if (effectiveSawCutHour <= startHour) {
       notes.push(
-        `Saw-cut (hour ${effectiveSawCutHour}) falls at/before the set time; the joint is modelled as active for the whole analysis window.`,
+        `Saw-cut (hour ${effectiveSawCutHour}) falls at/before the set time; the joint is modeled as active for the whole analysis window.`,
       );
     } else if (effectiveSawCutHour > endHour) {
       notes.push(
-        `Saw-cut (hour ${effectiveSawCutHour}) falls after the analysis window; the slab is modelled as continuous (infinite) throughout.`,
+        `Saw-cut (hour ${effectiveSawCutHour}) falls after the analysis window; the slab is modeled as continuous (infinite) throughout.`,
       );
     } else {
       notes.push(
-        `Slab modelled as continuous (infinite) until the saw-cut at hour ${effectiveSawCutHour}; jointed thereafter.`,
+        `Slab modeled as continuous (infinite) until the saw-cut at hour ${effectiveSawCutHour}; jointed thereafter.`,
       );
     }
   } else {
     notes.push(
-      'No saw-cut time supplied; the transverse joint is modelled as present for the whole window.',
+      'No saw-cut time supplied; the transverse joint is modeled as present for the whole window.',
     );
   }
 
@@ -302,7 +302,7 @@ export function buildStressInput(args: BuildStressInputArgs): BuildStressInputRe
   if (strengthHours === 0) {
     notes.push(
       'No tensile-strength data in the analysis window — the natural-cracking check is ' +
-        "disabled and the slab is modelled as continuous until the saw-cut. Enter a compressive " +
+        "disabled and the slab is modeled as continuous until the saw-cut. Enter a compressive " +
         'strength (Materials tab) or a saw-cut depth so the maturity model produces a strength ' +
         'history.',
     );

@@ -116,10 +116,10 @@
     const wc = $materials.waterCementRatio;
     if (typeof wc !== 'number' || isNaN(wc)) return null;
 
-    const curingTempF =
-      typeof $projectInfo.deliveryTempF === 'number' ? $projectInfo.deliveryTempF :
-      typeof $projectInfo.startTempF    === 'number' ? $projectInfo.startTempF    :
-      73;
+    // Required input: no silent default, so a result can never rest on a
+    // temperature the user did not enter.
+    if (typeof $projectInfo.deliveryTempF !== 'number') return null;
+    const curingTempF = $projectInfo.deliveryTempF;
 
     const t = $slabLayout.thickness;
     const thicknessIn =
@@ -139,6 +139,10 @@
 
   async function runMaturityModel() {
     runError = '';
+    if (typeof $projectInfo.deliveryTempF !== 'number') {
+      runError = 'Enter the concrete temperature at placement in Project Info.';
+      return;
+    }
     const inputs = buildInputs();
     if (!inputs) {
       runError = 'Enter a valid w/cm ratio in the Materials section above.';
@@ -168,7 +172,6 @@
       $materials.scm,
       $materials.waterCementRatio,
       $projectInfo.deliveryTempF,
-      $projectInfo.startTempF,
       $slabLayout.thickness,
       $unitSystem,
       $materials.strengthInputMode,
@@ -188,8 +191,8 @@
     <p class="text-xs text-gray-600 mt-1">
       Exponential hydration model (Schindler &amp; Folliard) with cement-system-specific
       coefficients. Computes equivalent age, degree of hydration, and heat of hydration rate
-      over 72 hours. Curing temperature uses the concrete delivery
-      temperature from Project Info (falls back to start temperature, then 73&nbsp;°F).
+      over 72 hours. Curing temperature is the concrete temperature at placement from Project
+      Info (required).
       Saw-cut depth is derived from slab thickness (Slab Layout tab). The reported
       <strong>tensile strength</strong> is derived from the compressive strength entered below;
       with no input it falls back to a KIC-based early strength. Plots appear on the
