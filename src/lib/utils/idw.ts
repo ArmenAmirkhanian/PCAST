@@ -67,6 +67,13 @@ export type IdwHourRow = {
   temp: number | null;
   cloud: number | null;
   wind: number | null;
+  /**
+   * Dew point (°C). Blended as a temperature, like `temp`; relative humidity is
+   * then derived from the blended pair rather than blended itself, because RH
+   * is not linear in temperature and a weighted mean of RHs at different
+   * temperatures is not the RH of anything.
+   */
+  dewPoint?: number | null;
 };
 
 export type IdwSource = { distanceKm: number; hourly: IdwHourRow[] };
@@ -97,9 +104,9 @@ export function idwBlendHourly(sources: IdwSource[], power = IDW_POWER): IdwHour
     .sort(([a], [b]) => a - b)
     .map(([offsetHr, slot]) => {
       const first = slot.find(Boolean)!;
-      const pick = (k: 'temp' | 'cloud' | 'wind') =>
+      const pick = (k: 'temp' | 'cloud' | 'wind' | 'dewPoint') =>
         weightedMean(
-          slot.map((r) => (r ? r[k] : null)),
+          slot.map((r) => (r ? (r[k] ?? null) : null)),
           weights
         );
       return {
@@ -109,7 +116,8 @@ export function idwBlendHourly(sources: IdwSource[], power = IDW_POWER): IdwHour
         hour: first.hour,
         temp: pick('temp'),
         cloud: pick('cloud'),
-        wind: pick('wind')
+        wind: pick('wind'),
+        dewPoint: pick('dewPoint')
       };
     });
 }

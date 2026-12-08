@@ -17,6 +17,8 @@
   import { runModel } from '$lib/models/illitherm/run';
   import type { ModelInput, WeatherRow } from '$lib/models/illitherm/types';
   import type { Layout, PlotData } from 'plotly.js';
+  import { weatherSource } from '$lib/stores/form';
+  import WeatherSourceBadge from '$lib/components/ui/WeatherSourceBadge.svelte';
 
   // Additional thermal model inputs not sourced from other tabs
   let Hu = 375000; // J/kg — total heat of hydration (default: Type I/II)
@@ -92,7 +94,11 @@
       hour:      row.hour,
       airTemp:   row.airTempC,
       windSpeed: row.windMps,
-      dewPoint:  row.airTempC - 5,
+      // Not read by the illitherm physics (see physics.ts: convection, long-wave
+      // radiation and solar only), so it cannot change any result. Carried as
+      // the real dew point where the source has one, ready for a future
+      // humidity-aware boundary condition.
+      dewPoint:  row.dewPointC ?? row.airTempC - 5,
       solarRad:  estimateSolarRad(row.hour, row.cloudPct)
     }));
   }
@@ -264,6 +270,8 @@
 
 <div class="space-y-4">
 
+  <WeatherSourceBadge />
+
   <!-- Prerequisite warnings -->
   {#if missingInputs.length}
     <div class="rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
@@ -389,9 +397,16 @@
         Temperature profiles through the slab depth computed using the illitherm finite-element
         thermal model (JCAS2 hydration kinetics). Each plotted line represents the temperature
         distribution at a specific hour after concrete placement. Ambient temperature, wind
-        speed, and cloud cover are sourced from the <strong>Environment</strong> tab: 72-hour
-        climate normals inverse-distance weighted to the project site from the three nearest
-        stations, or the live NWS forecast where selected. Slab thickness is taken from
+        speed, and cloud cover are sourced from the <strong>Environment</strong> tab:
+        {#if $weatherSource === 'forecast'}
+          the live 72-hour NOAA/NWS gridded forecast at the project coordinates.
+        {:else if $weatherSource === 'manual'}
+          a 72-hour table supplied by the user.
+        {:else}
+          72-hour NOAA climate normals (1991–2020), inverse-distance weighted to the project site
+          from the three nearest stations.
+        {/if}
+        Humidity is not a thermal-model input. Slab thickness is taken from
         the <strong>Slab Layout</strong> tab. Hydration parameters
         (α<sub>u</sub>, τ, β, E<sub>a</sub>) are
         {#if $hydrationModelResults['schindler-folliard']}

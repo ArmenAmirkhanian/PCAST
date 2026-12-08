@@ -11,6 +11,10 @@
  * cover together, at the cost of having to expand ISO-8601 interval notation
  * into whole hours.
  *
+ * Dew point and relative humidity are carried for the ACI 305R evaporation
+ * check (`$lib/utils/evaporation`); like precipitation, they are not
+ * thermal-model inputs.
+ *
  * Precipitation is carried alongside but is *not* a model input — the thermal
  * model has no rainfall term. It is read so the analysis can tell the user
  * which hours its results stop being trustworthy in; see `$lib/utils/precip`.
@@ -32,6 +36,10 @@ export type ForecastRow = {
   airTempC: number | null;
   windMps: number | null;
   cloudPct: number | null;
+  /** Dew point (°C), null when the grid carries no series. */
+  dewPointC: number | null;
+  /** Relative humidity (%), null when the grid carries no series. */
+  rhPct: number | null;
   /** Probability of precipitation (%), null when the grid carries no series. */
   precipProbPct: number | null;
   /**
@@ -157,6 +165,8 @@ export type GridpointProps = {
   temperature?: NwsSeries;
   windSpeed?: NwsSeries;
   skyCover?: NwsSeries;
+  dewpoint?: NwsSeries;
+  relativeHumidity?: NwsSeries;
   probabilityOfPrecipitation?: NwsSeries;
   quantitativePrecipitation?: NwsSeries;
 };
@@ -292,12 +302,16 @@ export function buildForecastRows(
   const temp = expandSeries(props.temperature);
   const wind = expandSeries(props.windSpeed, kmhToMps);
   const sky = expandSeries(props.skyCover);
+  const dew = expandSeries(props.dewpoint);
+  const rh = expandSeries(props.relativeHumidity);
   const pop = expandSeries(props.probabilityOfPrecipitation);
   const qpf = expandSeries(props.quantitativePrecipitation);
 
   const tempKeys = [...temp.keys()].sort((a, b) => a - b);
   const windKeys = [...wind.keys()].sort((a, b) => a - b);
   const skyKeys = [...sky.keys()].sort((a, b) => a - b);
+  const dewKeys = [...dew.keys()].sort((a, b) => a - b);
+  const rhKeys = [...rh.keys()].sort((a, b) => a - b);
   const popKeys = [...pop.keys()].sort((a, b) => a - b);
   const qpfKeys = [...qpf.keys()].sort((a, b) => a - b);
 
@@ -308,6 +322,10 @@ export function buildForecastRows(
     const t = sampleAt(temp, ms, tempKeys);
     const w = sampleAt(wind, ms, windKeys);
     const c = sampleAt(sky, ms, skyKeys);
+    // Moisture is not a thermal-model input either, so it never drives
+    // `estimated`; it feeds only the ACI 305R evaporation check.
+    const dp = sampleAt(dew, ms, dewKeys);
+    const h = sampleAt(rh, ms, rhKeys);
     // Precipitation never drives `estimated` — that flag is about the inputs the
     // thermal model actually consumes (temperature and wind).
     const pp = sampleAt(pop, ms, popKeys);
@@ -323,6 +341,8 @@ export function buildForecastRows(
       airTempC: t.value,
       windMps: w.value,
       cloudPct: c.value,
+      dewPointC: dp.value,
+      rhPct: h.value,
       precipProbPct: pp.value,
       precipAmountMm: qp.value,
       estimated

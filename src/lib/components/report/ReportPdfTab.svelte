@@ -31,6 +31,15 @@
   import { isPastLocalDate } from '$lib/utils/time';
   import { IDW_POWER } from '$lib/utils/idw';
   import { isRainHour, rainPeriods, rainHourCount, type RainPeriod } from '$lib/utils/precip';
+  import { WEATHER_SOURCE_LABELS } from '$lib/types';
+  import { evaporationAssessment } from '$lib/stores/evaporation';
+  import {
+    EVAP_CAUTION_KG,
+    EVAP_LIMIT_KG,
+    EVAP_WINDOW_HOURS,
+    KG_M2_H_TO_LB_FT2_H,
+    hourSpanLabel
+  } from '$lib/utils/evaporation';
   import {
     DISCLAIMER_PARAGRAPHS,
     ORIGINAL_WORK,
@@ -176,6 +185,7 @@
       weatherSource: get(weatherSource),
       forecastMeta: get(forecastMeta),
       weatherHourly: [...get(weatherHourlyData)],
+      evaporation: get(evaporationAssessment),
       thermalHours: [...get(thermalDisplayHours)],
       chartImages: { ...get(chartImages) },
       hydrationModelResults: { ...get(hydrationModelResults) },
@@ -226,7 +236,7 @@
   onMount(() => {
     const stores = [
       projectInfo, projectDetails, projectLocation, materials, slabLayout, weatherStations, weatherSource,
-      forecastMeta, weatherHourlyData, thermalDisplayHours, chartImages,
+      forecastMeta, weatherHourlyData, evaporationAssessment, thermalDisplayHours, chartImages,
       hydrationModelResults, maturityResultsStore, bentzSeries,
       thermalGradientResults, stressResults, stressParams,
       unitSystem, site, allPoints
@@ -374,6 +384,12 @@
   $: hasStress = (snap.stress?.hourlyResults?.length ?? 0) > 0;
   $: hasWindCloud = !!(snap.chartImages.wind || snap.chartImages.cloud);
   $: isForecastReport = snap.weatherSource === 'forecast';
+  $: isManualReport = snap.weatherSource === 'manual';
+  /** The humidity / evaporation page prints whenever there is a weather series. */
+  $: hasMoisturePage = (snap.weatherHourly?.length ?? 0) > 0;
+  $: evapUnit = us ? 'lb/ft²/h' : 'kg/m²/h';
+  const evapDisplay = (kg: number) => (us ? kg * KG_M2_H_TO_LB_FT2_H : kg);
+  $: evapDp = us ? 3 : 2;
 
   // ── Version provenance ───────────────────────────────────────────────────
   // The report cites only the calculations it actually ran: a project that
@@ -450,6 +466,7 @@
       'materialsCont', 'slabLayout', 'environment'
     ];
     if (hasWindCloud) o.push('environmentCharts');
+    if (hasMoisturePage) o.push('moisture');
     if (hasMaturity) o.push('maturityTheory', 'maturityCharts', 'maturityTable');
     if (hasThermal) o.push('thermalTheory', 'thermalResults');
     if (hasStress) o.push('stressTheory', 'stressParams', 'stressCharts', 'stressTable');
@@ -471,6 +488,13 @@
       { title: 'Slab Layout', page: pageNum.slabLayout, indent: false },
       { title: 'Environment', page: pageNum.environment, indent: false }
     ];
+    if (hasMoisturePage) {
+      s.push({
+        title: 'Humidity and Plastic-Shrinkage Evaporation Check',
+        page: pageNum.moisture,
+        indent: true
+      });
+    }
     if (hasMaturity) s.push({ title: 'Concrete Maturity & Strength', page: pageNum.maturityTheory, indent: false });
     if (hasThermal) s.push({ title: 'Thermal Gradient', page: pageNum.thermalTheory, indent: false });
     if (hasStress) s.push({ title: 'Stress & Creep Analysis', page: pageNum.stressTheory, indent: false });
@@ -1367,7 +1391,11 @@
         <div class="title-rule"></div>
 
         <h3 class="section-subheading">
-          {isForecastReport ? 'Live NOAA/NWS Forecast' : 'Nearest Weather Stations'}
+          {isForecastReport
+            ? 'Live NOAA/NWS Forecast'
+            : isManualReport
+              ? 'User-Supplied Weather Data'
+              : 'Nearest Weather Stations'}
         </h3>
 
         {#if snap.selectedLocation}
@@ -1388,10 +1416,19 @@
               <span class="env-value">
                 {isForecastReport
                   ? 'NOAA/NWS gridded 72-hour forecast'
-                  : 'NOAA hourly climate normals (1991–2020), inverse-distance weighted to the project site'}
+                  : isManualReport
+                    ? WEATHER_SOURCE_LABELS.manual
+                    : 'NOAA hourly climate normals (1991–2020), inverse-distance weighted to the project site'}
               </span>
             </p>
-            {#if !isForecastReport}
+            {#if isManualReport}
+              <p class="env-caveat">
+                The hourly air temperature, wind speed, cloud cover and relative humidity were
+                entered or pasted by the user, and are printed in full in Appendix A. They were not
+                obtained or checked by this tool, which takes no responsibility for their source or
+                accuracy. Results are only as representative as the data supplied.
+              </p>
+            {:else if !isForecastReport}
               <p class="env-caveat">
                 Each hour of the analysis series is the inverse-distance-weighted mean (power
                 {IDW_POWER}) of the stations listed below, using the weights shown. No elevation
@@ -1400,6 +1437,14 @@
                   The start date is in the past: these are typical conditions for the calendar
                   date, not the weather that actually occurred on site.
                 {/if}
+              </p>
+              <p class="env-caveat">
+                Climate normals are 30-year averages for each hour of the calendar date, not a
+                prediction for the placement. Averaging smooths out the hot, dry, clear and windy
+                days that govern early-age cracking risk, so normals can differ markedly from the
+                weather on any given day. They tend to understate temperature and overstate humidity
+                and cloud cover, especially in arid regions. Treat normals-based results as typical
+                rather than worst-case.
               </p>
             {/if}
             {#if isForecastReport && snap.forecastMeta}
@@ -1458,6 +1503,8 @@
               </tbody>
             </table>
           </div>
+        {:else if isManualReport && snap.weatherHourly.length}
+          <!-- No station or grid point behind user-supplied data. -->
         {:else}
           <p class="no-data-message">No weather data available. Run the lookup on the Environment tab to populate this section.</p>
         {/if}
@@ -1495,6 +1542,107 @@
           </div>
         </div>
         <div class="page-number"><span class="page-stamp">{FOOTER_STAMP}</span><p>{pageNum.environmentCharts}</p></div>
+      </div>
+    {/if}
+
+    <!-- Humidity and the ACI 305R plastic-shrinkage evaporation check (TAC F-50). -->
+    {#if hasMoisturePage}
+      {@const ev = snap.evaporation}
+      <div class="page">
+        <div class="page-content">
+          <h2 class="page-title">Environment — Humidity and Evaporation</h2>
+          <div class="title-rule"></div>
+
+          <p class="tbl-note">
+            Relative humidity is shown for information. The thermal, maturity and stress analyses in
+            this report do not use humidity: none of them models moisture loss, drying shrinkage
+            or plastic shrinkage. Humidity is used only in the separate screening check below.
+          </p>
+
+          {#if snap.chartImages.rh}
+            <div class="charts-container">
+              <div class="chart-wrapper">
+                <img src={snap.chartImages.rh} alt="Relative Humidity Chart" class="chart-image" />
+              </div>
+            </div>
+          {/if}
+
+          <h3 class="section-subheading">Plastic-Shrinkage Evaporation Check (ACI 305R)</h3>
+          {#if !ev}
+            <p class="no-data-message">
+              Not evaluated: no concrete delivery temperature was entered in Project Info.
+            </p>
+          {:else if ev.peakRateKg === null}
+            <p class="no-data-message">
+              Not evaluated: the weather data has no relative humidity for the first
+              {EVAP_WINDOW_HOURS} hours.
+            </p>
+          {:else}
+            <p class="env-caveat">
+              <strong>
+                Peak rate {evapDisplay(ev.peakRateKg).toFixed(evapDp)} {evapUnit} at hour
+                {ev.peakHour}.
+                {#if ev.highHours.length}
+                  At or above the ACI 305R limit of {evapDisplay(EVAP_LIMIT_KG).toFixed(evapDp)}
+                  {evapUnit} in {hourSpanLabel(ev.highHours)}: protect the fresh surface or
+                  reschedule.
+                {:else if ev.cautionHours.length}
+                  At or above {evapDisplay(EVAP_CAUTION_KG).toFixed(evapDp)} {evapUnit}, the
+                  threshold for low-bleed mixes, in {hourSpanLabel(ev.cautionHours)}.
+                {:else}
+                  Below {evapDisplay(EVAP_CAUTION_KG).toFixed(evapDp)} {evapUnit} throughout.
+                {/if}
+              </strong>
+            </p>
+            <table class="data-table compact">
+              <thead>
+                <tr>
+                  <th>Hour</th>
+                  <th class="num">Air temp ({tUnit})</th>
+                  <th class="num">RH (%)</th>
+                  <th class="num">Wind ({windUnit})</th>
+                  <th class="num">Evaporation ({evapUnit})</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each ev.hours as h (h.hour)}
+                  <tr class:wet-row={h.level === 'high'}>
+                    <td class="mono">{h.hour}</td>
+                    <td class="mono num">{fmtOrDash(tempDisplay(h.airTempC), 1)}</td>
+                    <td class="mono num">{fmtOrDash(h.rhPct, 0)}</td>
+                    <td class="mono num">{fmtOrDash(windDisplay(h.windMps), 1)}</td>
+                    <td class="mono num"
+                      >{h.rateKg === null ? '—' : evapDisplay(h.rateKg).toFixed(evapDp)}{h.level ===
+                      'high'
+                        ? ' ▲'
+                        : h.level === 'caution'
+                          ? ' △'
+                          : ''}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+            <p class="tbl-note">
+              ▲ at or above {evapDisplay(EVAP_LIMIT_KG).toFixed(evapDp)} {evapUnit} (ACI 305R:
+              precautions needed). △ at or above {evapDisplay(EVAP_CAUTION_KG).toFixed(evapDp)}
+              {evapUnit} (precautions advisable for low-bleed mixes). Rate from the Uno (1998)
+              closed form of the ACI 305R nomograph, for the first {EVAP_WINDOW_HOURS} hours after
+              placement.
+              <strong>
+                The concrete temperature is taken as the delivery temperature entered in Project Info
+                ({fmtOrDash(tempDisplay(ev.concreteTempC), 1)} {tUnit}) and held constant for every
+                hour.
+              </strong>
+              The real surface temperature changes with hydration and weather, so this is a
+              screening estimate. Wind is the 10 m value from the weather data. The nomograph
+              assumes wind about 0.5 m above the surface, so the rate is somewhat overstated.
+              {#if ev.missingRhHours.length}
+                No humidity for {hourSpanLabel(ev.missingRhHours)}; those hours are not assessed.
+              {/if}
+            </p>
+          {/if}
+        </div>
+        <div class="page-number"><span class="page-stamp">{FOOTER_STAMP}</span><p>{pageNum.moisture}</p></div>
       </div>
     {/if}
 
@@ -1888,6 +2036,9 @@
                   {snap.forecastMeta.gridId}
                   {snap.forecastMeta.gridX},{snap.forecastMeta.gridY}, issued
                   {formatIssuance(snap.forecastMeta)}{/if}.
+              {:else if isManualReport}
+                user-supplied hourly data entered on the Environment tab (not obtained or checked by
+                this tool).
               {:else}
                 NOAA hourly climate normals (1991–2020), inverse-distance weighted to the project
                 site from
@@ -1909,6 +2060,7 @@
                   <th class="num">Air temp ({tUnit})</th>
                   <th class="num">Wind ({windUnit})</th>
                   <th class="num">Cloud (%)</th>
+                  <th class="num">RH (%)</th>
                   {#if isForecastReport}
                     <th class="num">Precip prob (%)</th>
                     <th class="num">QPF ({precipUnit})</th>
@@ -1925,6 +2077,7 @@
                     <td class="mono num">{fmtOrDash(tempDisplay(row.airTempC), 1)}</td>
                     <td class="mono num">{fmtOrDash(windDisplay(row.windMps), 1)}</td>
                     <td class="mono num">{fmtOrDash(row.cloudPct, 0)}</td>
+                    <td class="mono num">{fmtOrDash(row.rhPct, 0)}</td>
                     {#if isForecastReport}
                       <td class="mono num">{fmtOrDash(row.precipProbPct, 0)}</td>
                       <td class="mono num"

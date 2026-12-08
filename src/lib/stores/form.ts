@@ -114,10 +114,12 @@ export const chartImages = writable<{
   temp: string;
   wind: string;
   cloud: string;
+  rh: string;
 }>({
   temp: '',
   wind: '',
-  cloud: ''
+  cloud: '',
+  rh: ''
 });
 
 export const hydrationModelResults = writable<Partial<Record<HydrationModel, Record<string, number>>>>({});
@@ -146,6 +148,18 @@ export type WeatherHourlyRow = {
   airTempC: number;
   windMps: number;
   cloudPct: number | null;
+  /**
+   * Dew point (°C). From HLY-DEWP-NORMAL (normals), the NWS `dewpoint` series
+   * (forecast), or derived from the entered RH (manual). Null when the source
+   * has none for this hour. Not read by the thermal or stress models.
+   */
+  dewPointC?: number | null;
+  /**
+   * Relative humidity (%). NWS `relativeHumidity` on the forecast path, derived
+   * from temperature and dew point on the normals path, as entered on the
+   * manual path. Feeds the ACI 305R evaporation check only.
+   */
+  rhPct?: number | null;
   /**
    * Forecast rows only: probability of precipitation (%). Not a thermal-model
    * input — the model has no rainfall term — but it is what flags the hours

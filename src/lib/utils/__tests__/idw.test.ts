@@ -1,14 +1,21 @@
 import { describe, it, expect } from 'vitest';
 import { idwWeights, weightedMean, idwBlendHourly, IDW_COINCIDENT_KM, type IdwHourRow } from '../idw';
 
-const row = (offsetHr: number, temp: number | null, cloud: number | null = null, wind: number | null = null): IdwHourRow => ({
+const row = (
+  offsetHr: number,
+  temp: number | null,
+  cloud: number | null = null,
+  wind: number | null = null,
+  dewPoint: number | null = null
+): IdwHourRow => ({
   offsetHr,
   month: 7,
   day: 10,
   hour: offsetHr % 24,
   temp,
   cloud,
-  wind
+  wind,
+  dewPoint
 });
 
 describe('idwWeights', () => {
@@ -76,6 +83,15 @@ describe('idwBlendHourly', () => {
     ]);
     expect(out).toHaveLength(2);
     expect(out[1].temp).toBe(99);
+  });
+
+  it('blends dew point like temperature, skipping stations without it', () => {
+    const out = idwBlendHourly([
+      { distanceKm: 10, hourly: [row(0, 20, null, null, 8), row(1, 20, null, null, null)] },
+      { distanceKm: 20, hourly: [row(0, 25, null, null, 12), row(1, 25, null, null, 14)] }
+    ]);
+    expect(out[0].dewPoint).toBeCloseTo(0.8 * 8 + 0.2 * 12, 12);
+    expect(out[1].dewPoint).toBeCloseTo(14, 12);
   });
 
   it('reproduces a single station exactly', () => {

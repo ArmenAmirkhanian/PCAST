@@ -145,7 +145,7 @@ WITH RECURSIVE
   target_vars AS (
     SELECT id, code
     FROM variables
-    WHERE code IN ('HLY-TEMP-NORMAL', 'HLY-CLDH-NORMAL', 'HLY-WIND-AVGSPD')
+    WHERE code IN ('HLY-TEMP-NORMAL', 'HLY-CLDH-NORMAL', 'HLY-WIND-AVGSPD', 'HLY-DEWP-NORMAL')
   ),
   nearest AS (
     SELECT

@@ -18,6 +18,9 @@
     effectiveKValue, mrFromCbr, AASHTO_CBR_LIMIT, type SubgradeInputMode
   } from '$lib/models/stress/subgrade';
   import { rainPeriods, rainHourCount } from '$lib/utils/precip';
+  import { evaporationAssessment } from '$lib/stores/evaporation';
+  import { EVAP_LIMIT_KG, EVAP_CAUTION_KG, KG_M2_H_TO_LB_FT2_H, hourSpanLabel } from '$lib/utils/evaporation';
+  import WeatherSourceBadge from '$lib/components/ui/WeatherSourceBadge.svelte';
   import { runStressModel } from '$lib/models/stress/run';
   import { buildStressInput } from '$lib/models/stress/inputs';
   import type { CreepModel } from '$lib/models/stress/types';
@@ -668,6 +671,7 @@
       come from the illitherm thermal model (measured relative to the set-time, stress-free
       state). Tensile demand is compared against the maturity-based strength gain.
     </p>
+    <div class="mt-2"><WeatherSourceBadge /></div>
   </div>
 
   <!-- Prerequisite warnings -->
@@ -891,6 +895,37 @@
               ? `–${p.endHour}`
               : ''}{/each}. These are hatched on the charts below. Treat the saw-cut verdict as
           indicative only, and re-run once the forecast is dry or the weather has passed.
+        </p>
+      </div>
+    {/if}
+
+    <!-- Plastic-shrinkage screening (ACI 305R). Not part of this model, which
+         carries no moisture term; surfaced here because it is a cracking risk
+         the hourly verdict below cannot see. Full table on the Environment tab. -->
+    {#if $evaporationAssessment?.cautionHours.length}
+      {@const ev = $evaporationAssessment}
+      {@const evUs = $unitSystem === 'us'}
+      {@const evFmt = (kg: number) =>
+        evUs ? `${(kg * KG_M2_H_TO_LB_FT2_H).toFixed(3)} lb/ft²/h` : `${kg.toFixed(2)} kg/m²/h`}
+      <div
+        class="rounded-lg border-2 p-4 text-sm {ev.highHours.length
+          ? 'border-red-300 bg-red-50 text-red-900'
+          : 'border-amber-300 bg-amber-50 text-amber-900'}">
+        <p class="font-semibold">
+          Plastic-shrinkage risk: evaporation peaks at {evFmt(ev.peakRateKg ?? 0)} (hour
+          {ev.peakHour}).
+        </p>
+        <p class="mt-1">
+          {#if ev.highHours.length}
+            At or above the ACI 305R limit of {evFmt(EVAP_LIMIT_KG)} in
+            {hourSpanLabel(ev.highHours)}.
+          {:else}
+            At or above {evFmt(EVAP_CAUTION_KG)} (the threshold for low-bleed mixes) in
+            {hourSpanLabel(ev.cautionHours)}.
+          {/if}
+          This analysis models thermal stress only. It does not capture plastic-shrinkage cracking,
+          which forms before the stresses below develop. Concrete temperature is taken as the
+          delivery temperature. See the Environment tab for the hourly check.
         </p>
       </div>
     {/if}

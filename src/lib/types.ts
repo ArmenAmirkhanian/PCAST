@@ -121,7 +121,20 @@ export type SlabLayoutForm = {
  * `$lib/server/nws-parse`). The Environment tab measures this on entry rather
  * than inferring it from the calendar.
  */
-export type WeatherSource = 'normals' | 'forecast';
+/**
+ * Which dataset drives the analysis.
+ *   normals  — NOAA 1991–2020 hourly climate normals, IDW-blended to the site
+ *   forecast — NWS gridded 72-hour forecast at the site
+ *   manual   — a 72-hour table the user typed or pasted (TAC comment F-45)
+ */
+export type WeatherSource = 'normals' | 'forecast' | 'manual';
+
+/** Label for the active source, used on the Results, Stress and report pages. */
+export const WEATHER_SOURCE_LABELS: Record<WeatherSource, string> = {
+  normals: 'NOAA climate normals (1991–2020), inverse-distance weighted to the site',
+  forecast: 'Live NOAA/NWS 72-hour forecast',
+  manual: 'User-supplied hourly data (entered on the Environment tab)'
+};
 
 export type WeatherStation = {
   stationId: number;

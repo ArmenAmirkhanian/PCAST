@@ -25,6 +25,19 @@
   import { projectLocation } from '$lib/stores/location';
   import { idwBlendHourly, idwWeights, IDW_POWER } from '$lib/utils/idw';
   import { isPastLocalDate } from '$lib/utils/time';
+  import { get } from 'svelte/store';
+  import type { WeatherHourlyRow } from '$lib/stores/form';
+  import { dewPointFromRh, rhOrNull } from '$lib/utils/humidity';
+  import { manualCalendar, type ManualRow } from '$lib/utils/manualWeather';
+  import { evaporationAssessment } from '$lib/stores/evaporation';
+  import {
+    EVAP_CAUTION_KG,
+    EVAP_LIMIT_KG,
+    EVAP_WINDOW_HOURS,
+    KG_M2_H_TO_LB_FT2_H,
+    hourSpanLabel
+  } from '$lib/utils/evaporation';
+  import ManualWeatherEditor from './ManualWeatherEditor.svelte';
   import type { Config, Layout, PlotData } from 'plotly.js';
 
   type StationRow = {
@@ -65,6 +78,10 @@
     temp: number | null;
     cloud: number | null;
     wind: number | null;
+    /** Dew point (°C); null when the source has none for this hour. */
+    dewPoint?: number | null;
+    /** Relative humidity (%); derived from temp + dew point on the normals path. */
+    rh?: number | null;
     /** Forecast rows carry a real year; normals rows infer one from the form. */
     year?: number;
     /** Forecast rows only: probability of precipitation (%). */
@@ -82,10 +99,10 @@
    */
   type StationDisplay = StationGroup & {
     hourly: HourlyRow[];
-    kind: 'station' | 'blend' | 'forecast';
+    kind: 'station' | 'blend' | 'forecast' | 'manual';
     weight: number | null;
   };
-  type MetricKey = 'temp' | 'wind' | 'cloud';
+  type MetricKey = 'temp' | 'wind' | 'cloud' | 'rh';
 
   /** Row shape returned by `/api/forecast`. */
   type ForecastApiRow = {
@@ -97,6 +114,8 @@
     airTempC: number | null;
     windMps: number | null;
     cloudPct: number | null;
+    dewPointC: number | null;
+    rhPct: number | null;
     precipProbPct: number | null;
     precipAmountMm: number | null;
     estimated: boolean;
@@ -125,7 +144,8 @@
   const TARGET_CODES = {
     temp: 'HLY-TEMP-NORMAL',
     cloud: 'HLY-CLDH-NORMAL',
-    wind: 'HLY-WIND-AVGSPD'
+    wind: 'HLY-WIND-AVGSPD',
+    dewPoint: 'HLY-DEWP-NORMAL'
   } as const;
   // Weather series are held in SI (°C, m/s, mm; elevation m; distance km) so the
   // thermal model can consume them directly. Everything below converts only for
@@ -145,9 +165,13 @@
   $: METRIC_DETAILS = {
     temp: { title: `Temperature (${tempUnit})`, unit: tempUnit },
     wind: { title: `Wind Speed (${windUnit})`, unit: windUnit },
-    cloud: { title: 'Cloud Cover (%)', unit: '%' }
+    cloud: { title: 'Cloud Cover (%)', unit: '%' },
+    rh: { title: 'Relative Humidity (%)', unit: '%' }
   } as Record<MetricKey, { title: string; unit: string }>;
-  const metrics: MetricKey[] = ['temp', 'wind', 'cloud'];
+  const metrics: MetricKey[] = ['temp', 'wind', 'cloud', 'rh'];
+  $: evapUnit = us ? 'lb/ft²/h' : 'kg/m²/h';
+  $: evapDisplay = (kg: number) => (us ? kg * KG_M2_H_TO_LB_FT2_H : kg);
+  $: evapDp = us ? 3 : 2;
 
   let selectedLocation: ProjectLocation | null = null;
   $: selectedLocation = $projectLocation;
@@ -171,6 +195,14 @@
   let forecastDisplay: StationDisplay | null = null;
   /** Non-fatal advisory about the forecast result (e.g. clamped hours). */
   let forecastNotice = '';
+  /** Single pseudo-station holding the applied manual table, when in use. */
+  let manualDisplay: StationDisplay | null = null;
+  /**
+   * The series loaded just before switching to the manual source, offered to
+   * the editor as a starting point. Captured before the switch clears it.
+   */
+  let manualSeed: WeatherHourlyRow[] = [];
+  $: manualCal = manualCalendar($projectInfo.date, startHour ?? 0);
 
   // ---------------------------------------------------------------------------
   // Live-forecast availability
@@ -287,6 +319,9 @@
     rows = [];
     forecastDisplay = null;
     forecastNotice = '';
+    // The applied manual series is dropped too (its calendar labels describe
+    // the old start), but the editor keeps its draft for a one-click re-apply.
+    manualDisplay = null;
     forecastMeta.set(null);
     clearCharts();
     weatherHourlyData.set([]);
@@ -310,8 +345,39 @@
   // Switching dataset invalidates any results already on screen.
   let prevWeatherSource = $weatherSource;
   $: if ($weatherSource !== prevWeatherSource) {
+    if ($weatherSource === 'manual') {
+      const loaded = get(weatherHourlyData);
+      if (loaded.length) manualSeed = loaded.map((r) => ({ ...r }));
+    }
     prevWeatherSource = $weatherSource;
     resetEnvState();
+  }
+
+  function applyManual(e: CustomEvent<ManualRow[]>) {
+    const cal = manualCal;
+    if (!cal) return;
+    manualDisplay = {
+      kind: 'manual',
+      weight: null,
+      stationId: -3,
+      ghcnId: null,
+      name: 'User-supplied hourly data',
+      latitude: selectedLocation?.latitude ?? null,
+      longitude: selectedLocation?.longitude ?? null,
+      elevation: null,
+      distanceKm: 0,
+      readings: [],
+      hourly: e.detail.map((r, i) => ({
+        offsetHr: i,
+        ...cal[i],
+        temp: r.airTempC,
+        wind: r.windMps,
+        cloud: r.cloudPct,
+        rh: r.rhPct,
+        dewPoint:
+          r.rhPct === null || r.airTempC === null ? null : dewPointFromRh(r.airTempC, r.rhPct)
+      }))
+    };
   }
 
   let groupedStations: StationGroup[] = [];
@@ -322,7 +388,8 @@
   const chartRefs: Record<MetricKey, HTMLDivElement | null> = {
     temp: null,
     wind: null,
-    cloud: null
+    cloud: null,
+    rh: null
   };
 
   const formatCoord = (value: number | null) => (value === null ? '' : value.toFixed(4));
@@ -384,7 +451,8 @@
           hour: reading.hour,
           temp: null,
           cloud: null,
-          wind: null
+          wind: null,
+          dewPoint: null
         };
         map.set(reading.offset_hr, bucket);
       }
@@ -395,10 +463,16 @@
         bucket.cloud = value;
       } else if (reading.var_code === TARGET_CODES.wind) {
         bucket.wind = value;
+      } else if (reading.var_code === TARGET_CODES.dewPoint) {
+        bucket.dewPoint = value;
       }
     }
-    return Array.from(map.values()).sort((a, b) => a.offsetHr - b.offsetHr);
+    return withRh(Array.from(map.values()).sort((a, b) => a.offsetHr - b.offsetHr));
   };
+
+  /** Normals carry dew point, not RH; derive RH from each hour's temp and dew point. */
+  const withRh = (rows: HourlyRow[]): HourlyRow[] =>
+    rows.map((r) => ({ ...r, rh: rhOrNull(r.temp, r.dewPoint ?? null) }));
 
 
   $: groupedStations = (() => {
@@ -436,7 +510,11 @@
       ? forecastDisplay
         ? [forecastDisplay]
         : []
-      : buildNormalsDisplays(groupedStations, selectedLocation);
+      : $weatherSource === 'manual'
+        ? manualDisplay
+          ? [manualDisplay]
+          : []
+        : buildNormalsDisplays(groupedStations, selectedLocation);
 
   function buildNormalsDisplays(
     groups: StationGroup[],
@@ -459,7 +537,7 @@
       elevation: null,
       distanceKm: 0,
       readings: [],
-      hourly: idwBlendHourly(stationsOut),
+      hourly: withRh(idwBlendHourly(stationsOut)),
       kind: 'blend',
       weight: null
     };
@@ -477,11 +555,14 @@
   $: resultRowCount =
     $weatherSource === 'forecast'
       ? (forecastDisplay?.hourly.length ?? 0)
-      : rows.length;
+      : $weatherSource === 'manual'
+        ? (manualDisplay?.hourly.length ?? 0)
+        : rows.length;
 
   // Update weatherStations store when station data changes
-  // The blend is derived, not a source, so it is not listed as a station.
-  $: weatherStations.set(stationDisplays.filter((s) => s.kind !== 'blend').map((station) => ({
+  // The blend is derived, not a source, so it is not listed as a station; nor
+  // is a manual table, which has no station behind it.
+  $: weatherStations.set(stationDisplays.filter((s) => s.kind !== 'blend' && s.kind !== 'manual').map((station) => ({
     stationId: station.stationId,
     ghcnId: station.ghcnId,
     name: station.name,
@@ -512,6 +593,9 @@
           airTempC: row.temp  ?? 20,
           windMps:  row.wind  ?? 3,
           cloudPct: row.cloud,
+          // Carried for the ACI 305R evaporation check; no model reads them.
+          dewPointC: row.dewPoint ?? null,
+          rhPct:     row.rh ?? null,
           // Carried, not consumed: the thermal model has no rainfall term, so
           // these only feed the wet-hour warning on the analysis output.
           precipProbPct:  row.precipProbPct,
@@ -649,10 +733,11 @@
       showlegend: true
     };
 
-    const capturedImages: { temp: string; wind: string; cloud: string } = {
+    const capturedImages: Record<MetricKey, string> = {
       temp: '',
       wind: '',
-      cloud: ''
+      cloud: '',
+      rh: ''
     };
 
     for (const metric of metrics) {
@@ -793,7 +878,7 @@ WITH RECURSIVE
   target_vars AS (
     SELECT id, code
     FROM variables
-    WHERE code IN ('HLY-TEMP-NORMAL', 'HLY-CLDH-NORMAL', 'HLY-WIND-AVGSPD')
+    WHERE code IN ('HLY-TEMP-NORMAL', 'HLY-CLDH-NORMAL', 'HLY-WIND-AVGSPD', 'HLY-DEWP-NORMAL')
   ),
   nearest AS (
     SELECT
@@ -883,6 +968,8 @@ GET {properties.forecastGridData}
     -> properties.temperature   (degC)
     -> properties.windSpeed     (km/h -> m/s)
     -> properties.skyCover      (percent)
+    -> properties.dewpoint, properties.relativeHumidity
+       (degC, percent; evaporation check only, not a model input)
 
 # Window
 start   = ${date} ${String(hour).padStart(2, '0')}:00 site-local
@@ -926,10 +1013,10 @@ issued value and flagged as estimated.`;
     };
   }
 
-  /** Dispatch to whichever dataset the user selected. */
+  /** Dispatch to whichever dataset the user selected. Manual data is applied from its editor. */
   async function runLookup() {
     if ($weatherSource === 'forecast') await runForecastLookup();
-    else await runNormalsLookup();
+    else if ($weatherSource === 'normals') await runNormalsLookup();
   }
 
   async function runForecastLookup() {
@@ -988,6 +1075,8 @@ issued value and flagged as estimated.`;
           temp: row.airTempC,
           wind: row.windMps,
           cloud: row.cloudPct,
+          dewPoint: row.dewPointC ?? null,
+          rh: row.rhPct ?? null,
           precipProbPct: row.precipProbPct,
           precipAmountMm: row.precipAmountMm,
           estimated: row.estimated
@@ -1061,10 +1150,19 @@ issued value and flagged as estimated.`;
     <div class="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
       <div>
         <h3 class="text-lg font-semibold">
-          {$weatherSource === 'forecast' ? 'Live NOAA Forecast' : 'Nearest Weather Stations'}
+          {$weatherSource === 'forecast'
+            ? 'Live NOAA Forecast'
+            : $weatherSource === 'manual'
+              ? 'User-Supplied Weather'
+              : 'Nearest Weather Stations'}
         </h3>
-        <p class="text-sm text-gray-600">Lookup runs only when you click the button.</p>
+        <p class="text-sm text-gray-600">
+          {$weatherSource === 'manual'
+            ? 'The analysis uses the table below once you press Apply.'
+            : 'Lookup runs only when you click the button.'}
+        </p>
       </div>
+      {#if $weatherSource !== 'manual'}
       <button
         class="w-full md:w-auto rounded-lg bg-blue-600 px-4 py-2 text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-gray-400"
         on:click={runLookup}
@@ -1079,6 +1177,7 @@ issued value and flagged as estimated.`;
           Run SQL Lookup
         {/if}
       </button>
+      {/if}
     </div>
 
     <fieldset class="mt-4 rounded border bg-gray-50 p-3">
@@ -1098,6 +1197,14 @@ issued value and flagged as estimated.`;
               coordinates from the three nearest NOAA stations by inverse-distance weighting.
               Available for any start date, past or future.
             </span>
+            <span class="block text-xs text-amber-800">
+              Normals are long-term averages, not a prediction for your pour. Averaging smooths out
+              the hot, dry, clear and windy days that drive early-age cracking, so normals can differ
+              markedly from the weather on a given day. They tend to understate temperature and
+              overstate humidity and cloud cover, especially in the arid West. For a pour in the next
+              few days, use the live forecast when it is offered. For a pour further out, a manual
+              table lets you test the conditions you expect.
+            </span>
           </span>
         </label>
         <label class="flex items-start gap-2 text-sm {forecastOffered ? '' : 'opacity-60'}">
@@ -1113,6 +1220,22 @@ issued value and flagged as estimated.`;
             <span class="block text-xs text-gray-600">
               Predicted hourly conditions at the project coordinates, from the National Weather
               Service grid. Offered whenever NWS has issued data covering the whole window.
+            </span>
+          </span>
+        </label>
+        <label class="flex items-start gap-2 text-sm">
+          <input
+            type="radio"
+            class="mt-1"
+            value="manual"
+            checked={$weatherSource === 'manual'}
+            on:change={() => weatherSource.set('manual')} />
+          <span>
+            <span class="font-medium">Manual / user-supplied (72-hour table)</span>
+            <span class="block text-xs text-gray-600">
+              Type or paste your own hourly temperature, wind, cloud cover and relative humidity: a
+              private or longer-range forecast, a what-if scenario, or site-station data. Starts
+              from the last lookup if there was one. Available for any start date.
             </span>
           </span>
         </label>
@@ -1165,9 +1288,21 @@ issued value and flagged as estimated.`;
                 <p class="text-gray-600">
                   Grid {availability.gridId}
                   {availability.gridX},{availability.gridY} · issued
-                  {formatIsoLocal(availability.updateTime, availability.timeZone)} · select it above
-                  to use it instead of climate normals.
+                  {formatIsoLocal(availability.updateTime, availability.timeZone)}
                 </p>
+                {#if $weatherSource !== 'forecast'}
+                  <div
+                    class="mt-1 flex flex-wrap items-center gap-2 rounded border border-green-300 bg-green-50 px-2 py-1.5 text-green-900">
+                    <span>
+                      <span class="font-semibold">Recommended for this pour.</span> A forecast for
+                      the actual days usually tracks site conditions better than climate normals.
+                    </span>
+                    <button
+                      type="button"
+                      class="rounded bg-green-700 px-2 py-1 text-white hover:bg-green-800"
+                      on:click={() => weatherSource.set('forecast')}>Use live forecast</button>
+                  </div>
+                {/if}
               {:else if availability.status === 'partial'}
                 <p class="font-medium text-amber-800">
                   Live forecast partly available — {availability.estimatedLeadingHours} of
@@ -1257,6 +1392,107 @@ issued value and flagged as estimated.`;
             wetted slab undergoes. Temperature, stress and cracking results are not reliable from
             the first wet hour onward; the affected hours are shaded on the analysis charts.
           </p>
+        </div>
+      {/if}
+
+      {#if $weatherSource === 'manual'}
+        <ManualWeatherEditor
+          seed={manualSeed}
+          calendar={manualCal}
+          {us}
+          applied={!!manualDisplay}
+          on:apply={applyManual} />
+      {/if}
+
+      <!-- ACI 305R plastic-shrinkage evaporation check (TAC comment F-50).
+           Separate from the thermal/stress models, which carry no moisture term. -->
+      {#if stationDisplays.length}
+        {@const evap = $evaporationAssessment}
+        <div class="rounded border bg-white p-3 text-sm shadow-sm">
+          <p class="font-semibold">Plastic-shrinkage evaporation check (ACI 305R)</p>
+          {#if !evap}
+            <p class="mt-1 text-xs text-gray-600">
+              Enter the concrete delivery temperature in Project Info to run this check.
+            </p>
+          {:else if evap.peakRateKg === null}
+            <p class="mt-1 text-xs text-gray-600">
+              The selected weather source has no relative humidity for the first {EVAP_WINDOW_HOURS}
+              hours, so the evaporation rate cannot be estimated.
+            </p>
+          {:else}
+            <div
+              class="mt-2 rounded px-3 py-2 {evap.highHours.length
+                ? 'border border-red-300 bg-red-50 text-red-900'
+                : evap.cautionHours.length
+                  ? 'border border-amber-300 bg-amber-50 text-amber-900'
+                  : 'border border-green-300 bg-green-50 text-green-900'}">
+              <p class="font-medium">
+                Peak evaporation rate {evapDisplay(evap.peakRateKg).toFixed(evapDp)} {evapUnit} at hour
+                {evap.peakHour}.
+                {#if evap.highHours.length}
+                  At or above the ACI 305R limit of {evapDisplay(EVAP_LIMIT_KG).toFixed(evapDp)}
+                  {evapUnit} in {hourSpanLabel(evap.highHours)}: plan to protect the fresh surface
+                  (evaporation retarder, fogging, windbreaks, sunshades, prompt curing) or reschedule.
+                {:else if evap.cautionHours.length}
+                  At or above {evapDisplay(EVAP_CAUTION_KG).toFixed(evapDp)} {evapUnit} in
+                  {hourSpanLabel(evap.cautionHours)}. That is below the general limit, but low-bleed
+                  mixes (low w/cm, silica fume, high fines) can crack here.
+                {:else}
+                  Below {evapDisplay(EVAP_CAUTION_KG).toFixed(evapDp)} {evapUnit} for the whole
+                  window.
+                {/if}
+              </p>
+            </div>
+            <p class="mt-2 text-xs text-gray-700">
+              <span class="font-semibold">Concrete temperature:</span> taken as the delivery
+              temperature from Project Info
+              ({tempDisplay(evap.concreteTempC)?.toFixed(1)} {tempUnit}) and held constant for every
+              hour. The real surface temperature changes as the concrete hydrates and responds to the
+              weather, so treat this as a screening estimate. A warmer slab than delivery temperature
+              evaporates faster.
+            </p>
+            <p class="mt-1 text-xs text-gray-600">
+              Rate from the Uno (1998) form of the ACI 305R nomograph, for the first
+              {EVAP_WINDOW_HOURS} hours after placement (the plastic period). Wind is the weather
+              service's 10 m value. The nomograph assumes wind about 0.5 m above the slab, where it is
+              lighter, so the rate is somewhat overstated (the conservative direction).
+              {#if evap.missingRhHours.length}
+                No humidity for {hourSpanLabel(evap.missingRhHours)}, so those hours are not assessed.
+              {/if}
+              This check is separate from the thermal and stress analyses, which do not model
+              humidity or moisture loss.
+            </p>
+            <div class="mt-2 overflow-x-auto">
+              <table class="min-w-full text-left text-xs">
+                <thead class="text-gray-600">
+                  <tr>
+                    <th class="px-2 py-1">Hour</th>
+                    <th class="px-2 py-1">Air ({tempUnit})</th>
+                    <th class="px-2 py-1">RH (%)</th>
+                    <th class="px-2 py-1">Wind ({windUnit})</th>
+                    <th class="px-2 py-1">Evaporation ({evapUnit})</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each evap.hours as h}
+                    <tr
+                      class="border-t {h.level === 'high'
+                        ? 'bg-red-50 font-semibold text-red-900'
+                        : h.level === 'caution'
+                          ? 'bg-amber-50 text-amber-900'
+                          : ''}">
+                      <td class="px-2 py-1">{h.hour}</td>
+                      <td class="px-2 py-1">{formatNumber(tempDisplay(h.airTempC))}</td>
+                      <td class="px-2 py-1">{formatNumber(h.rhPct, 0)}</td>
+                      <td class="px-2 py-1">{formatNumber(windDisplay(h.windMps))}</td>
+                      <td class="px-2 py-1"
+                        >{h.rateKg === null ? '—' : evapDisplay(h.rateKg).toFixed(evapDp)}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          {/if}
         </div>
       {/if}
 
@@ -1383,6 +1619,9 @@ issued value and flagged as estimated.`;
               {#if $weatherSource === 'forecast'}
                 Returned {resultRowCount} forecast hours for one grid point covering the next 72
                 hours.
+              {:else if $weatherSource === 'manual'}
+                The analysis is using the {resultRowCount} user-supplied hours below. No weather
+                station or forecast is involved; the report labels the data as user-supplied.
               {:else}
                 Returned {resultRowCount} rows across {stationDisplays.length - 1} station(s) for the
                 next 72 hours. The analysis uses the project-site series: each hour is the
@@ -1391,6 +1630,7 @@ issued value and flagged as estimated.`;
                 blended from these stations onto the project coordinates.
               {/if}
             </p>
+            {#if $weatherSource !== 'manual'}
             <div class="overflow-x-auto rounded border bg-white shadow-sm">
               <table class="min-w-full text-left text-sm">
                 <thead class="bg-gray-50 text-gray-600">
@@ -1438,6 +1678,7 @@ issued value and flagged as estimated.`;
                 </tbody>
               </table>
             </div>
+            {/if}
           </div>
 
           <div class="space-y-3">
@@ -1462,6 +1703,14 @@ issued value and flagged as estimated.`;
                   <p class="text-sm font-semibold text-gray-700">{METRIC_DETAILS.cloud.title}</p>
                   <div class="mt-2 h-80 w-full" bind:this={chartRefs.cloud}></div>
                 </div>
+                <div class="w-full rounded border bg-white p-3 shadow-sm">
+                  <p class="text-sm font-semibold text-gray-700">{METRIC_DETAILS.rh.title}</p>
+                  <p class="text-xs text-gray-500">
+                    Shown for information and used in the evaporation check. The thermal and stress
+                    models do not use humidity.
+                  </p>
+                  <div class="mt-2 h-80 w-full" bind:this={chartRefs.rh}></div>
+                </div>
               </div>
             {/if}
           </div>
@@ -1469,9 +1718,13 @@ issued value and flagged as estimated.`;
           <div class="space-y-3">
             <p class="text-sm font-semibold text-gray-700">
               {#if $weatherSource === 'forecast'}
-                72-hour NWS forecast (temperature, sky cover, wind speed, precipitation)
+                72-hour NWS forecast (temperature, sky cover, wind speed, relative humidity,
+                precipitation)
+              {:else if $weatherSource === 'manual'}
+                72-hour user-supplied data
               {:else}
-                72-hour normals (HLY-TEMP-NORMAL, HLY-CLDH-NORMAL, HLY-WIND-AVGSPD)
+                72-hour normals (HLY-TEMP-NORMAL, HLY-CLDH-NORMAL, HLY-WIND-AVGSPD, HLY-DEWP-NORMAL;
+                RH derived from temperature and dew point)
               {/if}
             </p>
             {#each stationDisplays as station}
@@ -1506,6 +1759,7 @@ issued value and flagged as estimated.`;
                         <th class="px-2 py-1">
                           {$weatherSource === 'forecast' ? 'Wind' : 'HLY Wind'} ({windUnit})
                         </th>
+                        <th class="px-2 py-1">RH (%)</th>
                         {#if $weatherSource === 'forecast'}
                           <th class="px-2 py-1">Precip (%)</th>
                           <th class="px-2 py-1">QPF ({precipUnit})</th>
@@ -1521,6 +1775,7 @@ issued value and flagged as estimated.`;
                           <td class="px-2 py-1">{formatNumber(tempDisplay(reading.temp))}</td>
                           <td class="px-2 py-1">{formatNumber(reading.cloud)}</td>
                           <td class="px-2 py-1">{formatNumber(windDisplay(reading.wind))}</td>
+                          <td class="px-2 py-1">{formatNumber(reading.rh, 0)}</td>
                           {#if $weatherSource === 'forecast'}
                             {@const wet = isRainHour(reading)}
                             <td class="px-2 py-1 {wet ? 'font-semibold text-sky-800' : ''}">

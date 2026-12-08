@@ -259,6 +259,32 @@ describe('buildForecastRows', () => {
       expect(rows.every((r) => r.estimated === false)).toBe(true);
     });
   });
+
+  describe('humidity', () => {
+    it('reads dew point and relative humidity hour by hour', () => {
+      const g = grid('2026-08-11T17:00:00Z');
+      g.dewpoint = series('2026-08-11T17:00:00Z', 200, 1, (i) => 10 + i * 0.1);
+      // NWS often issues RH in multi-hour blocks.
+      g.relativeHumidity = series('2026-08-11T17:00:00Z', 67, 3, (i) => 30 + i);
+      const { rows } = buildForecastRows(g, start, CHICAGO);
+      // The window starts on the series' first hour.
+      expect(rows[0].dewPointC).toBeCloseTo(10, 6);
+      expect(rows[5].dewPointC).toBeCloseTo(10.5, 6);
+      expect(rows[0].rhPct).toBe(30);
+      expect(rows[3].rhPct).toBe(31);
+      for (const r of rows) {
+        expect(typeof r.dewPointC).toBe('number');
+        expect(typeof r.rhPct).toBe('number');
+      }
+    });
+
+    it('reports nulls, without flagging rows estimated, when humidity is absent', () => {
+      const g = grid('2026-08-11T17:00:00Z');
+      const { rows } = buildForecastRows(g, start, CHICAGO);
+      expect(rows.every((r) => r.dewPointC === null && r.rhPct === null)).toBe(true);
+      expect(rows.every((r) => r.estimated === false)).toBe(true);
+    });
+  });
 });
 
 describe('assessCoverage', () => {
