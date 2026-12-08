@@ -12,6 +12,15 @@ export function localTodayISO(now: Date = new Date()): string {
   return toLocalISODate(now);
 }
 
+/**
+ * Whether a `yyyy-mm-dd` date is before today in the browser's local
+ * timezone. A past start can only be analysed with climate normals: NWS
+ * forecasts reach forward only.
+ */
+export function isPastLocalDate(iso: string, now: Date = new Date()): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(iso) && iso < localTodayISO(now);
+}
+
 function toLocalISODate(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
     d.getDate()

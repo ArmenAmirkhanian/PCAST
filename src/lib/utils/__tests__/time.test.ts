@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   localTodayISO,
+  isPastLocalDate,
   parseClockHour,
   sawCutModelHour,
   utcMsToZonedParts,
@@ -106,5 +107,19 @@ describe('sawCutModelHour', () => {
     expect(sawCutModelHour('', '05:00')).toBeUndefined();
     expect(sawCutModelHour('17:00', '')).toBeUndefined();
     expect(sawCutModelHour('nope', '05:00')).toBeUndefined();
+  });
+});
+
+describe('isPastLocalDate', () => {
+  const now = new Date(2026, 11, 7, 9, 0); // 7 Dec 2026, local
+  it('is true only for dates before today', () => {
+    expect(isPastLocalDate('2026-12-06', now)).toBe(true);
+    expect(isPastLocalDate('2025-12-31', now)).toBe(true);
+    expect(isPastLocalDate('2026-12-07', now)).toBe(false);
+    expect(isPastLocalDate('2026-12-08', now)).toBe(false);
+  });
+  it('is false for blank or malformed input', () => {
+    expect(isPastLocalDate('', now)).toBe(false);
+    expect(isPastLocalDate('12/06/2026', now)).toBe(false);
   });
 });

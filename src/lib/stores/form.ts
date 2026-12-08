@@ -1,6 +1,7 @@
 import { writable } from 'svelte/store';
 import type {
   ProjectInfoForm,
+  ProjectDetails,
   MaterialsForm,
   SlabLayoutForm,
   WeatherStation,
@@ -17,8 +18,12 @@ import { localTodayISO } from '$lib/utils/time';
 const todayISO = localTodayISO();
 
 export const projectInfo = writable<ProjectInfoForm>({
+  locationMode: 'city',
   state: '',
   city: '',
+  latitude: '',
+  longitude: '',
+  airportCode: '',
   date: todayISO,
   startHour: '',
   startTempF: '',
@@ -28,6 +33,23 @@ export const projectInfo = writable<ProjectInfoForm>({
 // convenience setter
 export function updateProjectInfo(patch: Partial<ProjectInfoForm>) {
   projectInfo.update((f) => ({ ...f, ...patch }));
+}
+
+/**
+ * Project identification. Kept out of `projectInfo` on purpose: the
+ * Environment tab discards its weather lookup whenever `projectInfo` changes,
+ * and typing a project name must not do that.
+ */
+export const projectDetails = writable<ProjectDetails>({
+  name: '',
+  number: '',
+  client: '',
+  preparedBy: '',
+  description: ''
+});
+
+export function updateProjectDetails(patch: Partial<ProjectDetails>) {
+  projectDetails.update((d) => ({ ...d, ...patch }));
 }
 
 export const materials = writable<MaterialsForm>({

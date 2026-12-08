@@ -5,71 +5,240 @@
   import HourSelect from './HourSelect.svelte';
   import TempField from './TempField.svelte';
   import MapView from './MapView.svelte';
+  import ProjectDetailsFields from './ProjectDetailsFields.svelte';
   import { site, stations, allPoints } from '$lib/stores/stations';
-  import { projectInfo } from '$lib/stores/form';
-  import type { PlacesIndex } from '$lib/types';
+  import { projectInfo, updateProjectInfo } from '$lib/stores/form';
+  import { projectLocation, airportsIndex, loadAirports } from '$lib/stores/location';
+  import { coordinateError, findAirport, airportLabel, isLikelyInUS } from '$lib/location';
+  import type { LocationMode, PlacesIndex } from '$lib/types';
 
   // parent passes placesIndex (prebuilt) down to CityAutocomplete
   export let placesIndex: PlacesIndex = {};
 
-  $: selected = (() => {
-    if (!$projectInfo.state || !$projectInfo.city) return null;
-    return (placesIndex[$projectInfo.state] || []).find(
-      (p) => p.city.toLowerCase() === $projectInfo.city.toLowerCase()
-    ) || null;
-  })();
+  const MODES: { id: LocationMode; label: string; hint: string }[] = [
+    {
+      id: 'city',
+      label: 'City / State',
+      hint: 'Uses the centroid of a Census place (city, town or village).'
+    },
+    {
+      id: 'coords',
+      label: 'Coordinates / Map',
+      hint: 'Type latitude and longitude, or click the map to drop the project pin. Best for rural sites and long corridors.'
+    },
+    {
+      id: 'airport',
+      label: 'Airport Code',
+      hint: 'FAA (e.g., TCL), IATA or ICAO (e.g., KTCL) identifier of a US airport.'
+    }
+  ];
 
-  // Update map center when user selects a city and fetch nearest weather stations
-  $: if (selected?.longitude != null && selected?.latitude != null) {
-    site.set([selected.longitude, selected.latitude]);
+  $: mode = $projectInfo.locationMode;
 
-    // Fetch the 3 nearest weather stations from the database
-    fetch(`/api/nearest?lat=${selected.latitude}&lon=${selected.longitude}&k=3`)
-      .then(res => res.json())
-      .then(data => {
-        // Convert station data to [longitude, latitude] format for the map
-        const stationCoords = data.map((s: { longitude: number; latitude: number }) => [s.longitude, s.latitude]);
-        stations.set(stationCoords);
-      })
-      .catch(err => {
-        console.error('Failed to fetch nearest stations:', err);
-        stations.set([]);
-      });
+  function setMode(next: LocationMode) {
+    if (next === mode) return;
+    const patch: Partial<typeof $projectInfo> = { locationMode: next };
+    // Carry the current site into coordinate mode so the user adjusts from
+    // where they were rather than starting blank.
+    if (next === 'coords' && $projectLocation && $projectInfo.latitude === '' && $projectInfo.longitude === '') {
+      patch.latitude = round6($projectLocation.latitude);
+      patch.longitude = round6($projectLocation.longitude);
+    }
+    if (next === 'airport') void loadAirports();
+    updateProjectInfo(patch);
   }
 
-  const formatCoord = (value: number | null) => value === null ? '' : value.toFixed(4);
+  const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
+
+  function onCoordInput(key: 'latitude' | 'longitude') {
+    return (e: Event) => {
+      const raw = (e.target as HTMLInputElement).value.trim();
+      const v = raw === '' ? '' : Number(raw);
+      updateProjectInfo({ [key]: v === '' || Number.isNaN(v) ? '' : v });
+    };
+  }
+
+  function onMapPick(e: CustomEvent<{ lng: number; lat: number }>) {
+    updateProjectInfo({ latitude: round6(e.detail.lat), longitude: round6(e.detail.lng) });
+  }
+
+  function onAirportInput(e: Event) {
+    updateProjectInfo({ airportCode: (e.target as HTMLInputElement).value.toUpperCase().trim() });
+  }
+
+  $: coordError =
+    mode === 'coords' && ($projectInfo.latitude !== '' || $projectInfo.longitude !== '')
+      ? coordinateError($projectInfo.latitude, $projectInfo.longitude)
+      : null;
+
+  $: airportMatch =
+    mode === 'airport' && $airportsIndex && $projectInfo.airportCode
+      ? findAirport($projectInfo.airportCode, $airportsIndex)
+      : null;
+
+  $: outsideUS = $projectLocation
+    ? !isLikelyInUS($projectLocation.latitude, $projectLocation.longitude)
+    : false;
+
+  // Re-centre the map and fetch the nearest stations whenever the site moves.
+  // Keyed on the coordinates so edits to the date or temperatures (which
+  // rebuild the derived location object) do not refetch.
+  let lastKey = '';
+  $: {
+    const loc = $projectLocation;
+    const key = loc ? `${loc.latitude},${loc.longitude}` : '';
+    if (key && key !== lastKey) {
+      lastKey = key;
+      site.set([loc!.longitude, loc!.latitude]);
+      fetch(`/api/nearest?lat=${loc!.latitude}&lon=${loc!.longitude}&k=3`)
+        .then((res) => res.json())
+        .then((data) => {
+          if (key !== lastKey) return; // superseded by a newer pick
+          stations.set(
+            data.map((s: { longitude: number; latitude: number }) => [s.longitude, s.latitude])
+          );
+        })
+        .catch((err) => {
+          console.error('Failed to fetch nearest stations:', err);
+          stations.set([]);
+        });
+    }
+  }
+
+  const formatCoord = (value: number | null | undefined) =>
+    value == null ? '' : value.toFixed(4);
 </script>
 
-<div class="space-y-6">
-  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-    <StateSelect />
-    <CityAutocomplete {placesIndex} />
-    <div class="flex flex-col gap-1">
-      <label class="font-medium">Latitude</label>
-      <input
-        class="border rounded-lg p-2 bg-gray-50 text-gray-700"
-        value={formatCoord(selected?.latitude ?? null)}
-        readonly
-        aria-readonly="true"
-        placeholder="Select a city" />
+<div class="space-y-8">
+  <ProjectDetailsFields />
+
+  <fieldset class="space-y-4">
+    <legend class="text-lg font-semibold">Project Location</legend>
+
+    <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="How to specify the project location">
+      {#each MODES as m}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={mode === m.id}
+          class="rounded-lg border px-3 py-2 text-sm transition {mode === m.id
+            ? 'border-blue-600 bg-blue-600 text-white'
+            : 'bg-white text-gray-700 hover:bg-gray-50'}"
+          on:click={() => setMode(m.id)}>
+          {m.label}
+        </button>
+      {/each}
     </div>
-    <div class="flex flex-col gap-1">
-      <label class="font-medium">Longitude</label>
-      <input
-        class="border rounded-lg p-2 bg-gray-50 text-gray-700"
-        value={formatCoord(selected?.longitude ?? null)}
-        readonly
-        aria-readonly="true"
-        placeholder="Select a city" />
+    <p class="text-xs text-gray-500">{MODES.find((m) => m.id === mode)?.hint}</p>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {#if mode === 'city'}
+        <StateSelect />
+        <CityAutocomplete {placesIndex} />
+      {:else if mode === 'airport'}
+        <div class="flex flex-col gap-1 md:col-span-2">
+          <label class="font-medium" for="airport-code">Airport Identifier</label>
+          <input
+            id="airport-code"
+            class="border rounded-lg p-2 uppercase md:w-48"
+            type="text"
+            maxlength="4"
+            autocomplete="off"
+            placeholder="e.g., TCL"
+            value={$projectInfo.airportCode}
+            on:input={onAirportInput} />
+          {#if !$airportsIndex}
+            <p class="text-sm text-gray-500">Loading airport list…</p>
+          {:else if airportMatch}
+            <p class="text-sm text-green-700">{airportLabel(airportMatch)}</p>
+          {:else if $projectInfo.airportCode.length >= 3}
+            <p class="text-sm text-red-600">
+              No US airport found with identifier “{$projectInfo.airportCode}”. Private strips are not
+              listed; use Coordinates / Map instead.
+            </p>
+          {/if}
+        </div>
+      {/if}
+
+      <div class="flex flex-col gap-1">
+        <label class="font-medium" for="site-lat">Latitude (°N)</label>
+        {#if mode === 'coords'}
+          <input
+            id="site-lat"
+            class="border rounded-lg p-2"
+            type="number"
+            step="any"
+            min="-90"
+            max="90"
+            placeholder="e.g., 33.2098"
+            value={$projectInfo.latitude}
+            on:change={onCoordInput('latitude')} />
+        {:else}
+          <input
+            id="site-lat"
+            class="border rounded-lg p-2 bg-gray-50 text-gray-700"
+            value={formatCoord($projectLocation?.latitude)}
+            readonly
+            aria-readonly="true"
+            placeholder={mode === 'airport' ? 'Enter an airport code' : 'Select a city'} />
+        {/if}
+      </div>
+      <div class="flex flex-col gap-1">
+        <label class="font-medium" for="site-lon">Longitude (°E; negative in the US)</label>
+        {#if mode === 'coords'}
+          <input
+            id="site-lon"
+            class="border rounded-lg p-2"
+            type="number"
+            step="any"
+            min="-180"
+            max="180"
+            placeholder="e.g., -87.5692"
+            value={$projectInfo.longitude}
+            on:change={onCoordInput('longitude')} />
+        {:else}
+          <input
+            id="site-lon"
+            class="border rounded-lg p-2 bg-gray-50 text-gray-700"
+            value={formatCoord($projectLocation?.longitude)}
+            readonly
+            aria-readonly="true"
+            placeholder={mode === 'airport' ? 'Enter an airport code' : 'Select a city'} />
+        {/if}
+      </div>
+      {#if coordError}
+        <p class="text-sm text-red-600 md:col-span-2">{coordError}</p>
+      {/if}
+      {#if outsideUS}
+        <p class="text-sm text-amber-700 md:col-span-2">
+          This point appears to be outside the United States. NOAA climate normals and NWS
+          forecasts cover US sites only; check the station distances on the Environment tab.
+        </p>
+      {/if}
     </div>
-    <DateField />
-    <HourSelect />
-    <TempField label="Construction Start Temperature" keyF="startTempF" />
-    <TempField label="Concrete Delivery Temperature" keyF="deliveryTempF" />
-  </div>
+  </fieldset>
+
+  <fieldset class="space-y-4">
+    <legend class="text-lg font-semibold">Placement</legend>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <DateField />
+      <HourSelect />
+      <TempField label="Construction Start Temperature" keyF="startTempF" />
+      <TempField label="Concrete Delivery Temperature" keyF="deliveryTempF" />
+    </div>
+  </fieldset>
 
   <div class="space-y-2">
     <h3 class="text-lg font-semibold">Project Map</h3>
-    <MapView center={$site} points={$allPoints} />
+    {#if mode === 'coords'}
+      <p class="text-sm text-gray-600">
+        Click the map to place the project pin. Zoom in first for a precise location.
+      </p>
+    {/if}
+    <MapView center={$site} points={$allPoints} pickable={mode === 'coords'} on:pick={onMapPick} />
+    <p class="text-xs text-gray-500">
+      Blue: project site. Red: the three nearest NOAA climate-normals stations, whose values are
+      blended onto the site by inverse-distance weighting.
+    </p>
   </div>
 </div>

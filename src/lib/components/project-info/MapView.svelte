@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, createEventDispatcher } from 'svelte';
   import { PUBLIC_MAPTILER_KEY } from '$env/static/public';
 
   const defaultStyleUrl = PUBLIC_MAPTILER_KEY
@@ -7,10 +7,18 @@
     : 'https://api.maptiler.com/maps/streets/style.json';
 
   export let center = [-87.5692, 33.2098];
+  /** @type {any[]} */
   export let points = []; // array of [lng, lat], e.g. [[-86.75,33.56], ...]
   export let styleUrl = defaultStyleUrl; // override from parent to use a different provider or style
+  /** When true, a click on the map emits `pick` with { lng, lat } (project-pin placement). */
+  export let pickable = false;
+  const dispatch = createEventDispatcher();
+  /** @type {HTMLDivElement} */
   let el;
+  /** @type {any} maplibre-gl Map, loaded dynamically in onMount */
   let map;
+
+  $: if (map) map.getCanvas().style.cursor = pickable ? 'crosshair' : '';
 
   // Non-center points (e.g., stations)
   function toPointsFC() {
@@ -70,6 +78,11 @@
           'circle-stroke-width': 2
         }
       });
+      map.on('click', (/** @type {{ lngLat: { lng: number; lat: number } }} */ e) => {
+        if (pickable) dispatch('pick', { lng: e.lngLat.lng, lat: e.lngLat.lat });
+      });
+      map.getCanvas().style.cursor = pickable ? 'crosshair' : '';
+
       // Fit bounds
       const all = [center, ...points].filter(Boolean);
       if (all.length) {
@@ -90,6 +103,11 @@
     import('maplibre-gl').then(({ default: maplibregl }) => {
       const all = [center, ...points].filter(Boolean);
       if (all.length) {
+        // While the user is placing the pin they have zoomed to where they
+        // want it; re-fitting to the default zoom after every click would
+        // throw that away. Only move the view if the pin itself is off-screen
+        // (e.g. coordinates were typed in); stations may sit outside the view.
+        if (pickable && center && map.getBounds().contains(center)) return;
         const b = new maplibregl.LngLatBounds(all[0], all[0]);
         all.forEach(p => b.extend(p));
         // Use maxZoom to match the default zoom level (9)

@@ -1,12 +1,38 @@
 export type UnitSystem = 'us' | 'metric';
 
+/**
+ * How the project site is specified on the Project Info tab.
+ *   city    — a Census place from places-index (state + city name)
+ *   coords  — latitude/longitude typed in, or placed by clicking the map
+ *   airport — an FAA, IATA or ICAO airport identifier from airports-index
+ */
+export type LocationMode = 'city' | 'coords' | 'airport';
+
+/**
+ * Inputs that define the analysis. Any change here invalidates the weather
+ * lookup on the Environment tab, so descriptive fields that do not affect the
+ * calculation live in `ProjectDetails` instead.
+ */
 export type ProjectInfoForm = {
-  state: string;        // USPS abbreviation (e.g., "AL")
-  city: string;         // must match places-index for selected state
-  date: string;         // yyyy-mm-dd; no past dates allowed
+  locationMode: LocationMode;
+  state: string;        // USPS abbreviation (e.g., "AL"); city mode
+  city: string;         // must match places-index for selected state; city mode
+  latitude: number|'';  // decimal degrees, north positive; coords mode
+  longitude: number|''; // decimal degrees, east positive (US is negative); coords mode
+  airportCode: string;  // FAA LID, IATA or ICAO identifier; airport mode
+  date: string;         // yyyy-mm-dd; past dates allowed (normals only)
   startHour: string;    // "05:00" (24h, whole hours only)
   startTempF: number|'';       // canonical internal units: °F
   deliveryTempF: number|'';    // canonical internal units: °F
+};
+
+/** Project identification. Descriptive only: printed on the report, never read by a model. */
+export type ProjectDetails = {
+  name: string;
+  number: string;
+  client: string;
+  preparedBy: string;
+  description: string;
 };
 
 export type CityLocation = {
@@ -16,6 +42,33 @@ export type CityLocation = {
 };
 
 export type PlacesIndex = Record<string, CityLocation[]>;
+
+/** One row of src/lib/data/airports-index.json (see scripts/build-airports-index.mjs). */
+export type Airport = {
+  /** FAA location identifier (or IATA where the FAA one is absent). */
+  code: string;
+  /** IATA code, only when it differs from `code`. */
+  iata?: string;
+  /** ICAO code, only when it differs from `code`. */
+  icao?: string;
+  name: string;
+  city: string;
+  state: string;
+  latitude: number;
+  longitude: number;
+};
+
+/** The project site, resolved from whichever input mode is in use. */
+export type ProjectLocation = {
+  latitude: number;
+  longitude: number;
+  /** Human-readable description, e.g. "Tuscaloosa, AL" or "TCL – Tuscaloosa National Airport". */
+  label: string;
+  /** The mode that produced it. */
+  source: LocationMode;
+  /** USPS state abbreviation when known (city and airport modes). */
+  state: string | null;
+};
 
 export type HydrationModel = 'bentz' | 'schindler-folliard';
 
@@ -78,4 +131,9 @@ export type WeatherStation = {
   longitude: number | null;
   elevation: number | null;
   distanceKm: number;
+  /**
+   * Normals only: this station's inverse-distance weight in the project-site
+   * series (0–1, summing to 1 across stations). Null for the forecast grid point.
+   */
+  weight?: number | null;
 };

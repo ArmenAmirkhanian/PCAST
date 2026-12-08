@@ -39,16 +39,16 @@
  */
 
 /** Release version of the web application as a whole. Mirrors package.json. */
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 
 /**
  * Version of the design-calculation methodology — the number that makes a
  * printed report reproducible. Changes only when computed results can change.
  */
-export const CALC_VERSION = '1.0.0';
+export const CALC_VERSION = '1.1.0';
 
 /** ISO date (yyyy-mm-dd) on which CALC_VERSION took effect. */
-export const CALC_VERSION_DATE = '2026-08-12';
+export const CALC_VERSION_DATE = '2026-12-07';
 
 // ---------------------------------------------------------------------------
 // Calculation modules
@@ -89,8 +89,8 @@ export const CALC_MODULES: Record<CalcModuleId, CalcModule> = {
   thermal: {
     id: 'thermal',
     label: 'Thermal Gradient (ILLITHERM)',
-    version: '1.0.0',
-    date: '2026-08-12',
+    version: '1.1.0',
+    date: '2026-12-07',
     basis:
       'One-dimensional finite-element heat transfer through the slab and supporting layers ' +
       'with a hydration heat source and a radiative/convective surface boundary, converted ' +
@@ -100,8 +100,8 @@ export const CALC_MODULES: Record<CalcModuleId, CalcModule> = {
   stress: {
     id: 'stress',
     label: 'Early-Age Stress & Creep',
-    version: '1.0.0',
-    date: '2026-08-12',
+    version: '1.1.0',
+    date: '2026-12-07',
     basis:
       'Beam-on-elastic-foundation stress analysis with a creep-compliance pseudo-load ' +
       'transform, joint restraint, mode-I stress intensity, and an hour-by-hour cracking ' +
@@ -137,6 +137,24 @@ export interface CalcChangelogEntry {
  * Newest first. CALC_CHANGELOG[0] must match CALC_VERSION / CALC_VERSION_DATE.
  */
 export const CALC_CHANGELOG: CalcChangelogEntry[] = [
+  {
+    version: '1.1.0',
+    date: '2026-12-07',
+    modules: ['thermal', 'stress'],
+    summary: 'Climate normals are inverse-distance weighted to the project site.',
+    changes: [
+      'When climate normals are used, the hourly air temperature, wind speed and cloud cover ' +
+        'driving the thermal and stress analyses are now the inverse-distance-weighted ' +
+        '(power 2) mean of the three nearest NOAA normals stations, evaluated at the project ' +
+        'coordinates. Previously the nearest station alone was used. Results change for every ' +
+        'normals-based project unless one station is within 0.1 km of the site; the size of the ' +
+        'change depends on how much the three stations differ.',
+      'Projects run on the live NWS forecast are unaffected: the forecast was, and still is, ' +
+        'taken at the project coordinates directly.',
+      'The maturity and early-strength calculation does not use the weather series and is ' +
+        'unchanged.'
+    ]
+  },
   {
     version: '1.0.0',
     date: '2026-08-12',

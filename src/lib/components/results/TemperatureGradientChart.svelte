@@ -389,8 +389,9 @@
         Temperature profiles through the slab depth computed using the illitherm finite-element
         thermal model (JCAS2 hydration kinetics). Each plotted line represents the temperature
         distribution at a specific hour after concrete placement. Ambient temperature, wind
-        speed, and cloud cover are sourced from the nearest weather station in the
-        <strong>Environment</strong> tab (72-hour climate normals). Slab thickness is taken from
+        speed, and cloud cover are sourced from the <strong>Environment</strong> tab: 72-hour
+        climate normals inverse-distance weighted to the project site from the three nearest
+        stations, or the live NWS forecast where selected. Slab thickness is taken from
         the <strong>Slab Layout</strong> tab. Hydration parameters
         (α<sub>u</sub>, τ, β, E<sub>a</sub>) are
         {#if $hydrationModelResults['schindler-folliard']}

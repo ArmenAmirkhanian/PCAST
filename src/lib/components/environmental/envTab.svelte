@@ -19,13 +19,13 @@
     forecastMeta,
     type ForecastMetaSnapshot
   } from '$lib/stores/form';
-  import type { CityLocation, PlacesIndex } from '$lib/types';
+  import type { ProjectLocation } from '$lib/types';
   import { isRainHour, rainPeriods, rainHourCount } from '$lib/utils/precip';
   import { unitSystem, cToF } from '$lib/stores/units';
-  import placesIndex from '$lib/data/places-index.json';
+  import { projectLocation } from '$lib/stores/location';
+  import { idwBlendHourly, idwWeights, IDW_POWER } from '$lib/utils/idw';
+  import { isPastLocalDate } from '$lib/utils/time';
   import type { Config, Layout, PlotData } from 'plotly.js';
-
-  const index = placesIndex as PlacesIndex;
 
   type StationRow = {
     station_id: number;
@@ -75,7 +75,16 @@
     estimated?: boolean;
   };
 
-  type StationDisplay = StationGroup & { hourly: HourlyRow[] };
+  /**
+   * `kind` separates the real NOAA stations from the two synthetic series: the
+   * inverse-distance blend at the project site (normals) and the NWS grid
+   * point (forecast). `weight` is a station's share of the blend.
+   */
+  type StationDisplay = StationGroup & {
+    hourly: HourlyRow[];
+    kind: 'station' | 'blend' | 'forecast';
+    weight: number | null;
+  };
   type MetricKey = 'temp' | 'wind' | 'cloud';
 
   /** Row shape returned by `/api/forecast`. */
@@ -140,7 +149,10 @@
   } as Record<MetricKey, { title: string; unit: string }>;
   const metrics: MetricKey[] = ['temp', 'wind', 'cloud'];
 
-  let selectedLocation: CityLocation | null = null;
+  let selectedLocation: ProjectLocation | null = null;
+  $: selectedLocation = $projectLocation;
+  /** A start before today can only be served by climate normals. */
+  $: isPastDate = isPastLocalDate($projectInfo.date);
   let selectedDate: Date | null = null;
   let startMonth: number | null = null;
   let startDay: number | null = null;
@@ -183,7 +195,7 @@
    * latitude would otherwise probe the Gulf of Guinea at 0,0.
    */
   $: probeKey =
-    selectedLocation?.latitude != null && selectedLocation?.longitude != null && $projectInfo.date
+    selectedLocation && $projectInfo.date && !isPastDate
       ? `${selectedLocation.latitude},${selectedLocation.longitude}|${$projectInfo.date}|${startHour}`
       : '';
 
@@ -245,6 +257,12 @@
   // Kept out of `errorMessage` so the reset that follows the source change does
   // not immediately wipe it.
   let sourceNotice = '';
+  $: if ($weatherSource === 'forecast' && isPastDate) {
+    weatherSource.set('normals');
+    sourceNotice =
+      'Switched back to climate normals — the start date is in the past, and live forecasts ' +
+      'cover upcoming hours only.';
+  }
   $: if (
     $weatherSource === 'forecast' &&
     availabilityFresh &&
@@ -382,14 +400,6 @@
     return Array.from(map.values()).sort((a, b) => a.offsetHr - b.offsetHr);
   };
 
-  $: selectedLocation = (() => {
-    const state = $projectInfo.state;
-    const city = $projectInfo.city;
-    if (!state || !city) return null;
-    return (index[state] || []).find(
-      (place) => place.city.toLowerCase() === city.toLowerCase()
-    ) || null;
-  })();
 
   $: groupedStations = (() => {
     const map = new Map<number, StationGroup>();
@@ -416,15 +426,45 @@
   // The forecast path yields a single grid point rather than three stations,
   // but wears the same shape so the charts, tables and downstream stores below
   // need no knowledge of which source is active.
+  //
+  // On the normals path the series the analysis uses is not any one station's
+  // but the inverse-distance-weighted blend of all of them at the project
+  // coordinates (see $lib/utils/idw). It is listed first so it leads the
+  // tables and charts, and so `stationDisplays[0]` is what feeds the models.
   $: stationDisplays =
     $weatherSource === 'forecast'
       ? forecastDisplay
         ? [forecastDisplay]
         : []
-      : groupedStations.map((station) => ({
-          ...station,
-          hourly: toHourlyRows(station.readings)
-        }));
+      : buildNormalsDisplays(groupedStations, selectedLocation);
+
+  function buildNormalsDisplays(
+    groups: StationGroup[],
+    loc: ProjectLocation | null
+  ): StationDisplay[] {
+    if (!groups.length) return [];
+    const weights = idwWeights(groups.map((g) => g.distanceKm));
+    const stationsOut: StationDisplay[] = groups.map((g, i) => ({
+      ...g,
+      hourly: toHourlyRows(g.readings),
+      kind: 'station',
+      weight: weights[i]
+    }));
+    const blend: StationDisplay = {
+      stationId: -2,
+      ghcnId: null,
+      name: 'Project site (inverse-distance weighted)',
+      latitude: loc?.latitude ?? null,
+      longitude: loc?.longitude ?? null,
+      elevation: null,
+      distanceKm: 0,
+      readings: [],
+      hourly: idwBlendHourly(stationsOut),
+      kind: 'blend',
+      weight: null
+    };
+    return [blend, ...stationsOut];
+  }
 
   /**
    * Wet spans in the loaded forecast, on the analysis charts' hour axis. Empty
@@ -440,18 +480,20 @@
       : rows.length;
 
   // Update weatherStations store when station data changes
-  $: weatherStations.set(stationDisplays.map((station) => ({
+  // The blend is derived, not a source, so it is not listed as a station.
+  $: weatherStations.set(stationDisplays.filter((s) => s.kind !== 'blend').map((station) => ({
     stationId: station.stationId,
     ghcnId: station.ghcnId,
     name: station.name,
     latitude: station.latitude,
     longitude: station.longitude,
     elevation: station.elevation,
-    distanceKm: station.distanceKm
+    distanceKm: station.distanceKm,
+    weight: station.weight
   })));
 
-  // Populate weatherHourlyData from the nearest station (normals) or the grid
-  // point (forecast) for use in the thermal model.
+  // Populate weatherHourlyData from the project-site blend (normals) or the
+  // grid point (forecast) for use in the thermal model.
   $: {
     const nearest = stationDisplays[0];
     if (nearest) {
@@ -523,12 +565,18 @@
         }
         if (!x.length) return null;
         const stationLabel = station.name ?? station.ghcnId ?? 'Station';
+        const isBlend = station.kind === 'blend';
         return {
           x,
           y,
           customdata: stamp,
-          mode: 'lines+markers',
-          name: `${stationLabel} (${distDisplay(station.distanceKm).toFixed(1)} ${distUnit})`,
+          mode: isBlend ? 'lines' : 'lines+markers',
+          ...(isBlend ? { line: { width: 4, color: '#111827' } } : {}),
+          name: isBlend
+            ? 'Project site (IDW blend — used in analysis)'
+            : station.kind === 'forecast'
+              ? stationLabel
+              : `${stationLabel} (${distDisplay(station.distanceKm).toFixed(1)} ${distUnit}, w ${((station.weight ?? 0) * 100).toFixed(0)}%)`,
           hovertemplate: `Hr %{x}: %{y:.1f} ${METRIC_DETAILS[metric].unit}<br>%{customdata}<extra></extra>`
         } satisfies PlotData;
       })
@@ -858,7 +906,7 @@ issued value and flagged as estimated.`;
     pushStatus('Validating selection…');
 
     if (!selectedLocation) {
-      lastLookupMessage = 'Select a city and state in Project Info to enable the lookup.';
+      lastLookupMessage = 'Set the project location in Project Info to enable the lookup.';
       pushStatus('No location selected — stopping.');
       lastLookupTime = '';
       return null;
@@ -921,6 +969,8 @@ issued value and flagged as estimated.`;
       pushStatus(`Grid cell ${meta.gridId} ${meta.gridX},${meta.gridY} (${meta.timeZone}).`);
 
       forecastDisplay = {
+        kind: 'forecast',
+        weight: null,
         stationId: -1,
         ghcnId: null,
         name: `NWS Forecast Grid ${meta.gridId} ${meta.gridX},${meta.gridY}`,
@@ -1044,8 +1094,9 @@ issued value and flagged as estimated.`;
           <span>
             <span class="font-medium">Climate Normals (NOAA, 1991–2020)</span>
             <span class="block text-xs text-gray-600">
-              30-year hourly expectation for this location and calendar date. Available for any
-              start date.
+              30-year hourly expectation for this calendar date, blended onto the project
+              coordinates from the three nearest NOAA stations by inverse-distance weighting.
+              Available for any start date, past or future.
             </span>
           </span>
         </label>
@@ -1070,10 +1121,17 @@ issued value and flagged as estimated.`;
       <!-- One measured answer, plus the means to ask again. The user chooses;
            nothing switches source on their behalf except a definite "no". -->
       <div class="mt-3 border-t pt-3 text-xs">
-        {#if !probeKey}
+        {#if isPastDate}
+          <p class="text-gray-700">
+            <span class="font-medium">Past start date — climate normals only.</span>
+            Live forecasts cover upcoming hours only. Normals give typical conditions for this
+            calendar date, not the weather that actually occurred; observed historical weather is
+            not yet supported.
+          </p>
+        {:else if !probeKey}
           <p class="text-gray-500">
-            Pick a city and start date in Project Info to check whether live forecast data covers
-            this window.
+            Set the project location and start date in Project Info to check whether live forecast
+            data covers this window.
           </p>
         {:else if availabilityState === 'checking'}
           <p class="flex items-center gap-2 text-gray-600">
@@ -1147,8 +1205,10 @@ issued value and flagged as estimated.`;
         <div class="space-y-1">
           <p>
             Selected location:
-            <span class="font-medium">{selectedLocation.city}, {$projectInfo.state}</span>
-            ({formatCoord(selectedLocation.latitude)}, {formatCoord(selectedLocation.longitude)})
+            <span class="font-medium">{selectedLocation.label}</span>
+            {#if selectedLocation.source !== 'coords'}
+              ({formatCoord(selectedLocation.latitude)}, {formatCoord(selectedLocation.longitude)})
+            {/if}
           </p>
           {#if selectedDate}
             <p>
@@ -1163,7 +1223,7 @@ issued value and flagged as estimated.`;
           {/if}
         </div>
       {:else}
-        <p class="text-gray-500">Pick a city in Project Info to enable the lookup.</p>
+        <p class="text-gray-500">Set the project location in Project Info to enable the lookup.</p>
       {/if}
     </div>
 
@@ -1324,8 +1384,11 @@ issued value and flagged as estimated.`;
                 Returned {resultRowCount} forecast hours for one grid point covering the next 72
                 hours.
               {:else}
-                Returned {resultRowCount} rows across {stationDisplays.length} station(s) for the next
-                72 hours.
+                Returned {resultRowCount} rows across {stationDisplays.length - 1} station(s) for the
+                next 72 hours. The analysis uses the project-site series: each hour is the
+                inverse-distance-weighted mean (power {IDW_POWER}) of the stations below, so the
+                nearest station counts most. Normals are not taken from the named city — they are
+                blended from these stations onto the project coordinates.
               {/if}
             </p>
             <div class="overflow-x-auto rounded border bg-white shadow-sm">
@@ -1338,24 +1401,38 @@ issued value and flagged as estimated.`;
                     <th class="px-3 py-2">Longitude</th>
                     <th class="px-3 py-2">Elevation</th>
                     <th class="px-3 py-2">Distance ({distUnit})</th>
+                    {#if $weatherSource !== 'forecast'}
+                      <th class="px-3 py-2">IDW weight</th>
+                    {/if}
                   </tr>
                 </thead>
                 <tbody class="divide-y">
                   {#each stationDisplays as station}
-                    <tr>
+                    <tr class={station.kind === 'blend' ? 'bg-blue-50' : ''}>
                       <td class="px-3 py-2">
                         <div class="font-semibold">{station.name ?? 'Station'}</div>
                         <div class="text-xs text-gray-600">
                           {station.ghcnId ??
-                            ($weatherSource === 'forecast'
+                            (station.kind === 'forecast'
                               ? 'NWS gridded forecast at the project coordinates'
-                              : 'N/A')}
+                              : station.kind === 'blend'
+                                ? 'Used in the analysis'
+                                : 'N/A')}
                         </div>
                       </td>
                       <td class="px-3 py-2">{formatCoord(station.latitude)}</td>
                       <td class="px-3 py-2">{formatCoord(station.longitude)}</td>
                       <td class="px-3 py-2">{formatElevation(station.elevation)}</td>
-                      <td class="px-3 py-2">{distDisplay(station.distanceKm).toFixed(1)}</td>
+                      <td class="px-3 py-2">
+                        {station.kind === 'blend' ? '—' : distDisplay(station.distanceKm).toFixed(1)}
+                      </td>
+                      {#if $weatherSource !== 'forecast'}
+                        <td class="px-3 py-2">
+                          {station.kind === 'blend'
+                            ? '100%'
+                            : `${((station.weight ?? 0) * 100).toFixed(1)}%`}
+                        </td>
+                      {/if}
                     </tr>
                   {/each}
                 </tbody>
@@ -1405,9 +1482,9 @@ issued value and flagged as estimated.`;
                       {station.name ?? 'Station'}{station.ghcnId ? ` (${station.ghcnId})` : ''}
                     </p>
                     <p class="text-sm text-gray-600">
-                      Offset span: 0–71 hrs{$weatherSource === 'forecast'
-                        ? ''
-                        : ` · Distance ${distDisplay(station.distanceKm).toFixed(1)} ${distUnit}`}
+                      Offset span: 0–71 hrs{station.kind === 'station'
+                        ? ` · Distance ${distDisplay(station.distanceKm).toFixed(1)} ${distUnit} · IDW weight ${((station.weight ?? 0) * 100).toFixed(1)}%`
+                        : ''}
                     </p>
                   </div>
                   <p class="text-xs text-gray-500">

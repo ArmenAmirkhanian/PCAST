@@ -28,6 +28,12 @@ From these candidates, the query computes the true great-circle distance using t
 $$d = 2R \\cdot \\arcsin\\left(\\sqrt{ \\sin^2\\left(\\Delta\\varphi/2\\right) + \\cos\\left(\\varphi_1\\right)\\cos\\left(\\varphi_2\\right)\\sin^2\\left(\\Delta\\lambda/2\\right) }\\right)$$,
 
 where $R$ = 6371 km is the Earth’s radius, $\\varphi_1$ is the input latitude in radians, $\\varphi_2$ is the station latitude in radians, and $\\Delta\\varphi$ and $\\Delta\\lambda$ are the latitude and longitude differences in radians. The stations are then sorted by this computed distance, and the nearest three weather stations are returned.
+
+The normals are not taken from any single station, nor from the city or airport used to place the project. Each hourly value at the project coordinates is the inverse-distance-weighted (Shepard) mean of the three stations,
+
+$$v_{\\text{site}} = \\frac{\\sum_i w_i\\,v_i}{\\sum_i w_i}, \\qquad w_i = \\frac{1}{d_i^{\\,2}},$$
+
+so a station twice as far away carries one quarter of the weight. Each hour and variable (air temperature, cloud cover, wind speed) is blended over the stations that report a value for it. A station within 0.1 km of the site is used directly. No elevation (lapse-rate) correction is applied, so where the stations and the site differ markedly in elevation the blended temperatures should be read with that in mind.
 `.trim(),
 
   climateNormalsExplanation: `
@@ -95,7 +101,7 @@ where $\\rho$ is the density, $c_p$ the heat capacity, $k$ the thermal conductiv
 
 The hydration heat source reuses the kinetics of the maturity model, $Q_h = H_u\\,c_c\\,\\dot{\\alpha}$, where $\\dot{\\alpha}$ is the rate of hydration and $c_c$ the cement content. The hydration shape parameters ($\\alpha_u$, $\\tau$, $\\beta$, $E_a$) are taken from the Schindler–Folliard model on the Materials tab when it has been run, otherwise from literature defaults for Type I/II cement.
 
-The exposed surface is governed by an energy balance combining absorbed short-wave solar radiation $(1-a)\\,q_{\\mathrm{sol}}$, convective exchange with the air $-h\\,(T_s-T_{\\mathrm{air}})$ with a wind-dependent film coefficient $h = 0.1\\,v^2$, and long-wave radiative exchange $-\\sigma\\varepsilon\\left[(T_s+273)^4-(T_{\\mathrm{air}}+273)^4\\right]$. Air temperature, wind speed and cloud cover are the 72-hour climate normals for the nearest weather station (Environment tab); the incident solar flux is estimated from the hour of day and the cloud fraction.
+The exposed surface is governed by an energy balance combining absorbed short-wave solar radiation $(1-a)\\,q_{\\mathrm{sol}}$, convective exchange with the air $-h\\,(T_s-T_{\\mathrm{air}})$ with a wind-dependent film coefficient $h = 0.1\\,v^2$, and long-wave radiative exchange $-\\sigma\\varepsilon\\left[(T_s+273)^4-(T_{\\mathrm{air}}+273)^4\\right]$. Air temperature, wind speed and cloud cover are the 72-hour climate normals inverse-distance weighted to the project site from the three nearest weather stations, or the live NWS forecast at the site where selected (Environment tab); the incident solar flux is estimated from the hour of day and the cloud fraction.
 
 The figure below plots the computed temperature against depth, with the slab surface at the top, for a representative set of hours. From each hourly profile the model extracts the through-thickness mean temperature and the top-to-bottom gradient; the change in these two quantities relative to the stress-free set-time state is what loads the early-age stress analysis.
 `.trim(),

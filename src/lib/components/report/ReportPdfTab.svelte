@@ -4,6 +4,7 @@
   import { browser } from '$app/environment';
   import {
     projectInfo,
+    projectDetails,
     materials,
     slabLayout,
     weatherStations,
@@ -25,8 +26,10 @@
   import { unitSystem, valueDp } from '$lib/stores/units';
   import { effectiveKValue, mrFromCbr } from '$lib/models/stress/subgrade';
   import StaticMapView from '$lib/components/report/StaticMapView.svelte';
-  import placesIndex from '$lib/data/places-index.json';
-  import type { PlacesIndex } from '$lib/types';
+  import { projectLocation } from '$lib/stores/location';
+  import { LOCATION_MODE_LABELS } from '$lib/location';
+  import { isPastLocalDate } from '$lib/utils/time';
+  import { IDW_POWER } from '$lib/utils/idw';
   import { isRainHour, rainPeriods, rainHourCount, type RainPeriod } from '$lib/utils/precip';
   import {
     DISCLAIMER_PARAGRAPHS,
@@ -55,8 +58,6 @@
 
   let paperPreview: HTMLDivElement;
   let isGenerating = false;
-
-  const index = placesIndex as PlacesIndex;
 
   // Unit conversion constants (results are computed in US canonical units)
   const PSI_TO_MPA = 0.00689476;
@@ -162,15 +163,13 @@
   // The preview renders from this snapshot so it never changes on its own.
   function buildSnapshot() {
     const pi = get(projectInfo);
-    const loc = (index[pi.state] || []).find(
-      (p) => p.city.toLowerCase() === pi.city.toLowerCase()
-    ) || null;
     const ap = get(allPoints);
     return {
       // Stamped when the user clicks "Update PDF", not when the preview
       // re-renders, so the printed date is the date of the results shown.
       generatedAt: new Date(),
       projectInfo: { ...pi },
+      projectDetails: { ...get(projectDetails) },
       materials: { ...get(materials) },
       slabLayout: { ...get(slabLayout) },
       weatherStations: [...get(weatherStations)],
@@ -188,7 +187,10 @@
       site: get(site),
       allPoints: ap ? [...ap] : [],
       unitSystem: get(unitSystem),
-      selectedLocation: loc
+      selectedLocation: get(projectLocation),
+      // Judged when the snapshot is taken: whether the start was already past
+      // at the time the results being printed were produced.
+      pastStart: isPastLocalDate(pi.date)
     };
   }
 
@@ -223,7 +225,7 @@
   // Mark the button dirty whenever any input store changes after mount.
   onMount(() => {
     const stores = [
-      projectInfo, materials, slabLayout, weatherStations, weatherSource,
+      projectInfo, projectDetails, projectLocation, materials, slabLayout, weatherStations, weatherSource,
       forecastMeta, weatherHourlyData, thermalDisplayHours, chartImages,
       hydrationModelResults, maturityResultsStore, bentzSeries,
       thermalGradientResults, stressResults, stressParams,
@@ -958,19 +960,33 @@
         <div class="cover-title-block">
           <h1 class="cover-title">Pavement Cracking<br/>Analysis Report</h1>
           <div class="cover-divider"></div>
+          {#if snap.projectDetails.name}
+            <p class="cover-project-name">{snap.projectDetails.name}</p>
+          {/if}
+          {#if snap.projectDetails.number}
+            <p class="cover-meta">Project No. {snap.projectDetails.number}</p>
+          {/if}
           <p class="cover-location">
-            {#if snap.projectInfo.city && snap.projectInfo.state}
-              {snap.projectInfo.city}, {snap.projectInfo.state}
-            {:else}
-              Location not specified
-            {/if}
+            {snap.selectedLocation ? snap.selectedLocation.label : 'Location not specified'}
           </p>
+          {#if snap.projectDetails.client}
+            <p class="cover-meta">Client: {snap.projectDetails.client}</p>
+          {/if}
+          {#if snap.projectDetails.preparedBy}
+            <p class="cover-meta">Prepared by: {snap.projectDetails.preparedBy}</p>
+          {/if}
           <p class="cover-date">{getFormattedDate(snap.generatedAt)}</p>
           <!-- The methodology behind the numbers inside, stated on the face of
                the report. Full detail on the provenance page. -->
           <p class="cover-version">{CALC_STAMP}</p>
           <p class="cover-build">PCAST v{APP_VERSION} · build {BUILD_ID}</p>
         </div>
+        {#if snap.projectDetails.description}
+          <div class="cover-description">
+            <p class="cover-description-label">Project description</p>
+            <p>{snap.projectDetails.description}</p>
+          </div>
+        {/if}
       </div>
       <div class="cover-footer">
         <p>Report generated using Pavement Cracking Tool website, developed by the Civil, Construction and Environmental Engineering Department at The University of Alabama. Roll Tide.</p>
@@ -1126,12 +1142,28 @@
 
         <div class="info-grid">
           <div class="info-row">
-            <span class="info-label">State:</span>
-            <span class="info-value">{formatValue(snap.projectInfo.state)}</span>
+            <span class="info-label">Project Name:</span>
+            <span class="info-value">{formatValue(snap.projectDetails.name)}</span>
           </div>
           <div class="info-row">
-            <span class="info-label">City:</span>
-            <span class="info-value">{formatValue(snap.projectInfo.city)}</span>
+            <span class="info-label">Project Number:</span>
+            <span class="info-value">{formatValue(snap.projectDetails.number)}</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Client / Owner:</span>
+            <span class="info-value">{formatValue(snap.projectDetails.client)}</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Prepared By:</span>
+            <span class="info-value">{formatValue(snap.projectDetails.preparedBy)}</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Location:</span>
+            <span class="info-value">{snap.selectedLocation?.label ?? 'Not specified'}</span>
+          </div>
+          <div class="info-row">
+            <span class="info-label">Location Method:</span>
+            <span class="info-value">{LOCATION_MODE_LABELS[snap.projectInfo.locationMode]}</span>
           </div>
           <div class="info-row">
             <span class="info-label">Latitude:</span>
@@ -1143,7 +1175,9 @@
           </div>
           <div class="info-row">
             <span class="info-label">Date:</span>
-            <span class="info-value">{formatDate(snap.projectInfo.date)}</span>
+            <span class="info-value">
+              {formatDate(snap.projectInfo.date)}{snap.pastStart ? ' (past date — climate normals)' : ''}
+            </span>
           </div>
           <div class="info-row">
             <span class="info-label">Start Hour:</span>
@@ -1340,7 +1374,7 @@
           <div class="env-info">
             <p>
               <span class="env-label">Selected location:</span>
-              <span class="env-value">{snap.selectedLocation.city}, {snap.projectInfo.state}</span>
+              <span class="env-value">{snap.selectedLocation.label}</span>
               <span class="env-coords">({formatCoord(snap.selectedLocation.latitude)}, {formatCoord(snap.selectedLocation.longitude)})</span>
             </p>
             <p>
@@ -1354,9 +1388,20 @@
               <span class="env-value">
                 {isForecastReport
                   ? 'NOAA/NWS gridded 72-hour forecast'
-                  : 'NOAA hourly climate normals (1991–2020)'}
+                  : 'NOAA hourly climate normals (1991–2020), inverse-distance weighted to the project site'}
               </span>
             </p>
+            {#if !isForecastReport}
+              <p class="env-caveat">
+                Each hour of the analysis series is the inverse-distance-weighted mean (power
+                {IDW_POWER}) of the stations listed below, using the weights shown. No elevation
+                correction is applied.
+                {#if snap.pastStart}
+                  The start date is in the past: these are typical conditions for the calendar
+                  date, not the weather that actually occurred on site.
+                {/if}
+              </p>
+            {/if}
             {#if isForecastReport && snap.forecastMeta}
               <p>
                 <span class="env-label">Forecast grid:</span>
@@ -1388,6 +1433,7 @@
                   <th>Longitude</th>
                   <th>Elevation</th>
                   <th>Distance</th>
+                  {#if !isForecastReport}<th>IDW Weight</th>{/if}
                 </tr>
               </thead>
               <tbody>
@@ -1404,6 +1450,9 @@
                     <td>{formatCoord(station.longitude)}</td>
                     <td>{formatElevation(station.elevation)}</td>
                     <td>{formatDistance(station.distanceKm)}</td>
+                    {#if !isForecastReport}
+                      <td>{station.weight != null ? `${(station.weight * 100).toFixed(1)}%` : '—'}</td>
+                    {/if}
                   </tr>
                 {/each}
               </tbody>
@@ -1840,11 +1889,11 @@
                   {snap.forecastMeta.gridX},{snap.forecastMeta.gridY}, issued
                   {formatIssuance(snap.forecastMeta)}{/if}.
               {:else}
-                NOAA hourly climate normals (1991–2020) at
-                {snap.weatherStations[0]?.name ?? 'the nearest station'}{snap.weatherStations[0]
-                  ?.ghcnId
-                  ? ` (${snap.weatherStations[0].ghcnId})`
-                  : ''}.
+                NOAA hourly climate normals (1991–2020), inverse-distance weighted to the project
+                site from
+                {snap.weatherStations
+                  .map((st) => `${st.name ?? 'station'}${st.ghcnId ? ` (${st.ghcnId})` : ''}`)
+                  .join('; ') || 'the nearest stations'}.
               {/if}
               Values are converted to {us ? 'US customary' : 'SI'} units for display; the models run
               on the underlying SI values.
@@ -2142,6 +2191,7 @@
   .cover-content {
     flex: 1;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
     padding: 1in;
@@ -2167,10 +2217,42 @@
     margin: 1.5rem auto;
   }
 
+  .cover-project-name {
+    font-size: 18pt;
+    font-weight: 700;
+    color: #000000;
+    margin: 0 0 0.5rem 0;
+  }
+
+  .cover-meta {
+    font-size: 12pt;
+    color: #000000;
+    margin: 0 0 0.35rem 0;
+  }
+
   .cover-location {
     font-size: 16pt;
     color: #000000;
     margin: 0 0 0.5rem 0;
+  }
+
+  .cover-description {
+    max-width: 5.5in;
+    margin: 24pt auto 0 auto;
+    font-size: 10pt;
+    color: #000000;
+    text-align: left;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .cover-description p {
+    margin: 0;
+  }
+
+  .cover-description-label {
+    font-weight: 700;
+    margin-bottom: 4pt !important;
   }
 
   .cover-date {
@@ -2435,7 +2517,7 @@
   .info-grid {
     display: flex;
     flex-direction: column;
-    gap: 8pt;
+    gap: 5pt;
     margin-bottom: 18pt;
   }
 
@@ -2467,7 +2549,7 @@
 
   .map-container {
     width: 100%;
-    height: 300pt;
+    height: 260pt;
     border: 1px solid #000000;
   }
 
