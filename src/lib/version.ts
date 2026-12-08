@@ -39,16 +39,16 @@
  */
 
 /** Release version of the web application as a whole. Mirrors package.json. */
-export const APP_VERSION = '1.3.0';
+export const APP_VERSION = '1.4.0';
 
 /**
  * Version of the design-calculation methodology — the number that makes a
  * printed report reproducible. Changes only when computed results can change.
  */
-export const CALC_VERSION = '1.1.0';
+export const CALC_VERSION = '1.2.0';
 
 /** ISO date (yyyy-mm-dd) on which CALC_VERSION took effect. */
-export const CALC_VERSION_DATE = '2026-12-07';
+export const CALC_VERSION_DATE = '2026-12-08';
 
 // ---------------------------------------------------------------------------
 // Calculation modules
@@ -79,8 +79,8 @@ export const CALC_MODULES: Record<CalcModuleId, CalcModule> = {
   maturity: {
     id: 'maturity',
     label: 'Concrete Maturity & Early Strength',
-    version: '1.0.0',
-    date: '2026-08-12',
+    version: '1.0.1',
+    date: '2026-12-08',
     basis:
       'Exponential hydration model (Schindler & Folliard) with cement-system coefficients, ' +
       'equivalent-age maturity, and ACI compressive-to-tensile strength development.',
@@ -100,8 +100,8 @@ export const CALC_MODULES: Record<CalcModuleId, CalcModule> = {
   stress: {
     id: 'stress',
     label: 'Early-Age Stress & Creep',
-    version: '1.1.0',
-    date: '2026-12-07',
+    version: '1.2.0',
+    date: '2026-12-08',
     basis:
       'Beam-on-elastic-foundation stress analysis with a creep-compliance pseudo-load ' +
       'transform, joint restraint, mode-I stress intensity, and an hour-by-hour cracking ' +
@@ -137,6 +137,26 @@ export interface CalcChangelogEntry {
  * Newest first. CALC_CHANGELOG[0] must match CALC_VERSION / CALC_VERSION_DATE.
  */
 export const CALC_CHANGELOG: CalcChangelogEntry[] = [
+  {
+    version: '1.2.0',
+    date: '2026-12-08',
+    modules: ['maturity', 'stress'],
+    summary: 'Default mature modulus raised to 4,500,000 psi; out-of-range inputs are now refused.',
+    changes: [
+      'The default mature elastic modulus E used by the stress analysis is now 4,500,000 psi ' +
+        '(previously 4,000,000 psi). Stress results change for every project that kept the ' +
+        'default; a higher modulus gives proportionally higher early-age thermal stress. ' +
+        'Projects that entered their own modulus are unaffected. The value used is printed in ' +
+        'the report, so an older report can be checked against it.',
+      'Inputs outside their allowed ranges are now refused instead of being run. In particular ' +
+        'the w/cm limit of 0.37 to 0.45, previously stated but not enforced, is now enforced, ' +
+        'and a compressive-strength development curve whose strength decreases with age, or ' +
+        'that repeats an age, is rejected. Before this version such a curve was interpolated ' +
+        'as entered. Results for valid inputs are unchanged.',
+      'The coefficient of thermal expansion is now entered in units of 10^-6 per degree. The ' +
+        'stored value and the calculation are unchanged.'
+    ]
+  },
   {
     version: '1.1.0',
     date: '2026-12-07',

@@ -2,6 +2,9 @@
   import { materials, hydrationModelResults, bentzSeries } from '$lib/stores/form';
   import type { HydrationModel } from '$lib/types';
   import ConcreteMaturitySection from '$lib/components/materials/ConcreteMaturitySection.svelte';
+  import FieldHelp from '$lib/components/ui/FieldHelp.svelte';
+  import { sharedInputErrors } from '$lib/stores/validation';
+  import { describeRange } from '$lib/guidance/validate';
   import {
     HYDRATION_MODELS,
     MODEL_VARIABLES,
@@ -135,6 +138,10 @@
       calcError = { ...calcError, [modelId]: 'Fill in the w/c field above first.' };
       return;
     }
+    if (WC_NOTE_MODELS.includes(modelId) && $sharedInputErrors.waterCementRatio) {
+      calcError = { ...calcError, [modelId]: $sharedInputErrors.waterCementRatio };
+      return;
+    }
     const result = CALC_FNS[modelId]();
     if (result !== null) {
       modelResults = { ...modelResults, [modelId]: result };
@@ -172,17 +179,20 @@
   </div>
 
   <div class="flex flex-col gap-1">
-    <label class="font-medium">w/c (m)</label>
+    <label class="font-medium" for="wcm-input">w/c (m)<FieldHelp key="waterCementRatio" /></label>
     <input
+      id="wcm-input"
       class="border rounded-lg p-2"
+      class:border-red-500={!!$sharedInputErrors.waterCementRatio}
       type="number"
-      min="0.37"
-      max="0.45"
       step="0.01"
       placeholder="e.g., 0.40"
       bind:value={$materials.waterCementRatio}
       inputmode="decimal" />
-    <p class="text-xs text-gray-600">Allowed range: 0.37 - 0.45</p>
+    <p class="text-xs text-gray-600">Allowed range: {describeRange('waterCementRatio')}</p>
+    {#if $sharedInputErrors.waterCementRatio}
+      <p class="text-xs text-red-700">{$sharedInputErrors.waterCementRatio}</p>
+    {/if}
   </div>
 
   <div class="flex flex-col gap-2">

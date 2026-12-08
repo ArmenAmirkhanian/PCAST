@@ -52,6 +52,52 @@
     </p>
   </section>
 
+  <!-- Scope and limitations. Kept in step with the user manual. -->
+  <section>
+    <h2 class="text-xl font-semibold mb-2">Model Limitations</h2>
+    <p class="text-gray-700 leading-relaxed">
+      PCAST is calibrated for, and only accepts, the conditions below. Inputs outside the allowed
+      limits are blocked rather than extrapolated.
+    </p>
+    <ul class="mt-2 list-disc space-y-1 pl-5 text-gray-700">
+      <li>
+        <strong>Water to cementitious ratio:</strong> 0.37 to 0.45. The hydration model is
+        calibrated for this range only.
+      </li>
+      <li>
+        <strong>Cement systems:</strong> Type I/II or Type I/II with 5% limestone, with no SCM or
+        with 25% Class C fly ash, 25% Class F fly ash, or 25% slag.
+      </li>
+      <li>
+        <strong>Base:</strong> unbound granular base only. Stabilized (cement-treated, lean
+        concrete) and asphalt bases are outside the current scope.
+      </li>
+      <li>
+        <strong>Geometry:</strong> one slab strip between two parallel joints, analyzed with a
+        single joint spacing.
+      </li>
+      <li><strong>Time window:</strong> the first 72 hours after placement.</li>
+      <li>
+        <strong>Weather:</strong> no rainfall term in the thermal model, so results are not
+        reliable from the first hour of forecast rain. Climate normals carry no elevation
+        correction. The live forecast is available only for a start date of today or tomorrow.
+      </li>
+      <li>
+        <strong>Cracking mechanisms:</strong> thermal stress only. Plastic-shrinkage and drying
+        shrinkage cracking are not modeled (an evaporation-rate screen is shown on the Environment
+        tab).
+      </li>
+      <li>
+        <strong>Cracking:</strong> the model forms one crack per panel and does not subdivide it
+        further; additional cracking is reported as a warning.
+      </li>
+      <li>
+        <strong>Input limits:</strong> every engineering input has an allowed range, shown in its
+        help (ⓘ) and in the typical values reference on the Analysis tab.
+      </li>
+    </ul>
+  </section>
+
   <!-- Version and calculation provenance. A report filed years ago has to be
        traceable to the calculations that produced it, so the same numbers
        printed on the report are shown here. -->

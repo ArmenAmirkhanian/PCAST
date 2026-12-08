@@ -19,6 +19,9 @@
   import type { Layout, PlotData } from 'plotly.js';
   import { weatherSource } from '$lib/stores/form';
   import WeatherSourceBadge from '$lib/components/ui/WeatherSourceBadge.svelte';
+  import FieldHelp from '$lib/components/ui/FieldHelp.svelte';
+  import { sharedInputErrors } from '$lib/stores/validation';
+  import { checkLimit } from '$lib/guidance/validate';
 
   // Additional thermal model inputs not sourced from other tabs
   let Hu = 375000; // J/kg — total heat of hydration (default: Type I/II)
@@ -68,6 +71,22 @@
   let Plotly: any = null;
   let plotlyReady = false;
   let chartRef: HTMLDivElement | null = null;
+
+  // Hard limits (see $lib/guidance/limits.ts). Cement content is checked in
+  // the unit shown, converted to kg/m³ first.
+  $: huError = checkLimit('heatOfHydrationJkg', typeof Hu === 'number' ? Hu : '', {
+    fmt: (v) => `${v.toLocaleString()} J/kg`
+  });
+  $: ccError = checkLimit(
+    'cementContentKgM3',
+    ccShown === null ? '' : ccFromDisplay(ccShown, $unitSystem),
+    { fmt: (v) => `${Math.round(ccToDisplay(v, $unitSystem))} ${ccUnit}` }
+  );
+  $: limitErrors = [
+    ...$sharedInputErrors.thermalBlocking,
+    ...(huError ? [huError] : []),
+    ...(ccError ? [ccError] : [])
+  ];
 
   // Validation — what must be done before the model can run
   $: missingInputs = (() => {
@@ -154,6 +173,10 @@
     isRunning = true;
     runError  = '';
     try {
+      if (limitErrors.length) {
+        runError = 'Correct the highlighted inputs before running.';
+        return;
+      }
       const input = buildModelInput();
       if (!input) {
         runError = 'Missing required inputs. See checklist above.';
@@ -290,12 +313,13 @@
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 max-w-lg">
       <div class="flex flex-col gap-1">
         <label for="input-hu" class="text-sm font-medium">
-          Total Heat of Hydration, H<sub>u</sub> (J/kg)
+          Total Heat of Hydration, H<sub>u</sub> (J/kg)<FieldHelp key="heatOfHydration" />
         </label>
         <input
           id="input-hu"
           type="number"
           class="border rounded-lg p-2 text-sm"
+          class:border-red-500={!!huError}
           bind:value={Hu}
           min="0"
           step="1000" />
@@ -303,20 +327,23 @@
           Default: 375,000 J/kg (Type I/II){#if $unitSystem === 'us' && typeof Hu === 'number'}
             · Entered value ≈ {(Hu * BTULB_PER_JKG).toFixed(1)} BTU/lb{/if}
         </p>
+        {#if huError}<p class="text-xs text-red-700">{huError}</p>{/if}
       </div>
       <div class="flex flex-col gap-1">
         <label for="input-cc" class="text-sm font-medium">
-          Cement Content, c<sub>c</sub> ({ccUnit})
+          Cement Content, c<sub>c</sub> ({ccUnit})<FieldHelp key="cementContent" />
         </label>
         <input
           id="input-cc"
           type="number"
           class="border rounded-lg p-2 text-sm"
+          class:border-red-500={!!ccError}
           value={ccShown}
           on:input={onCcInput}
           min="0"
           step="10" />
         <p class="text-xs text-gray-500">Default: {ccDefaultText}</p>
+        {#if ccError}<p class="text-xs text-red-700">{ccError}</p>{/if}
       </div>
     </div>
     {#if $hydrationModelResults['schindler-folliard']}
@@ -380,13 +407,21 @@
       class="rounded-lg bg-blue-600 px-5 py-2 text-white transition hover:bg-blue-700
              disabled:cursor-not-allowed disabled:bg-gray-400"
       on:click={runAnalysis}
-      disabled={isRunning || !!missingInputs.length}>
+      disabled={isRunning || !!missingInputs.length || !!limitErrors.length}>
       {#if isRunning}Running…{:else}Calculate Temperature Gradient{/if}
     </button>
     {#if runError}
       <span class="text-sm text-red-600">{runError}</span>
     {/if}
   </div>
+  {#if limitErrors.length}
+    <div class="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+      <p class="mb-1 font-medium">Correct these inputs before running:</p>
+      <ul class="list-disc space-y-0.5 pl-4">
+        {#each limitErrors as msg}<li>{msg}</li>{/each}
+      </ul>
+    </div>
+  {/if}
 
   <!-- Chart + description -->
   {#if hasRun}

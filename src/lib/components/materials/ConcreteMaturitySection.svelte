@@ -2,6 +2,8 @@
   import { materials, projectInfo, slabLayout, maturityResultsStore } from '$lib/stores/form';
   import { unitSystem } from '$lib/stores/units';
   import type { TensilePreset } from '$lib/types';
+  import FieldHelp from '$lib/components/ui/FieldHelp.svelte';
+  import { sharedInputErrors } from '$lib/stores/validation';
   import {
     runModel,
     type ProjectInputs,
@@ -137,8 +139,22 @@
     };
   }
 
+  // Hard limits (see $lib/guidance/limits.ts) block the run until corrected.
+  $: blocking = $sharedInputErrors.maturityBlocking;
+  $: curveCheck = $sharedInputErrors.strengthCurve;
+  // No usable compressive input → the model uses the KIC-based strength. Said
+  // out loud so the user is never surprised by which strength was used.
+  $: usingKicFallback =
+    $materials.strengthInputMode === 'curve'
+      ? curveCheck.allBlank
+      : $materials.fc28Psi === '';
+
   async function runMaturityModel() {
     runError = '';
+    if (blocking.length) {
+      runError = 'Correct the inputs listed above before running.';
+      return;
+    }
     if (typeof $projectInfo.deliveryTempF !== 'number') {
       runError = 'Enter the concrete temperature at placement in Project Info.';
       return;
@@ -225,17 +241,22 @@
 
     {#if $materials.strengthInputMode === 'fc28'}
       <div class="flex flex-col gap-1 max-w-xs">
-        <label class="text-xs font-medium text-gray-700">28-day compressive strength f′<sub>c</sub> ({strengthUnit})</label>
+        <label class="text-xs font-medium text-gray-700" for="fc28-input">28-day compressive strength f′<sub>c</sub> ({strengthUnit})<FieldHelp key="fc28Psi" /></label>
         <input
+          id="fc28-input"
           class="border rounded p-2 text-sm"
+          class:border-red-500={!!$sharedInputErrors.fc28Psi}
           type="number" min="0" step="any" inputmode="decimal"
           placeholder={$unitSystem === 'metric' ? 'e.g., 28' : 'e.g., 4000'}
           value={fc28Display}
           on:input={(e) => setFc28(e.currentTarget.value)} />
+        {#if $sharedInputErrors.fc28Psi}
+          <p class="text-xs text-red-700">{$sharedInputErrors.fc28Psi}</p>
+        {/if}
       </div>
     {:else}
       <div class="space-y-2">
-        <p class="text-xs font-medium text-gray-700">Development curve (≥3 points)</p>
+        <p class="text-xs font-medium text-gray-700">Development curve (≥3 points)<FieldHelp key="strengthCurve" /></p>
         <div class="overflow-hidden rounded border border-gray-200">
           <table class="min-w-full text-xs">
             <thead class="bg-gray-100">
@@ -247,7 +268,7 @@
             </thead>
             <tbody>
               {#each $materials.strengthCurve as point, i}
-                <tr class="border-t border-gray-100">
+                <tr class="border-t border-gray-100" class:bg-red-50={!!curveCheck.rowErrors[i]}>
                   <td class="px-3 py-1">
                     <input
                       class="border rounded p-1 text-sm w-24"
@@ -271,6 +292,11 @@
                       on:click={() => removeCurveRow(i)}>✕</button>
                   </td>
                 </tr>
+                {#if curveCheck.rowErrors[i]}
+                  <tr class="bg-red-50">
+                    <td colspan="3" class="px-3 pb-1 text-xs text-red-700">{curveCheck.rowErrors[i]}</td>
+                  </tr>
+                {/if}
               {/each}
             </tbody>
           </table>
@@ -279,12 +305,15 @@
           type="button"
           class="text-xs text-blue-600 hover:text-blue-800 font-medium"
           on:click={addCurveRow}>+ Add point</button>
+        {#each curveCheck.errors as err}
+          <p class="text-xs text-red-700">{err}</p>
+        {/each}
       </div>
     {/if}
 
     <!-- ACI conversion coefficient -->
     <div class="flex flex-col gap-1 max-w-md pt-1 border-t border-gray-200">
-      <label class="text-xs font-medium text-gray-700">Tensile conversion (ACI f<sub>t</sub> = C·√f′<sub>c</sub>, psi basis)</label>
+      <label class="text-xs font-medium text-gray-700" for="tensile-c-input">Tensile conversion (ACI f<sub>t</sub> = C·√f′<sub>c</sub>, psi basis)<FieldHelp key="tensileCoeff" /></label>
       <div class="flex items-center gap-2 flex-wrap">
         <select
           class="border rounded p-1.5 text-sm"
@@ -296,18 +325,39 @@
         </select>
         <span class="text-xs text-gray-500">C =</span>
         <input
+          id="tensile-c-input"
           class="border rounded p-1.5 text-sm w-20"
+          class:border-red-500={!!$sharedInputErrors.tensileCoeff}
           type="number" min="0" step="0.1" inputmode="decimal"
           value={$materials.tensileCoeff}
           on:input={(e) => setCoeff(e.currentTarget.value)} />
       </div>
+      {#if $sharedInputErrors.tensileCoeff}
+        <p class="text-xs text-red-700">{$sharedInputErrors.tensileCoeff}</p>
+      {/if}
     </div>
+    {#if usingKicFallback}
+      <p class="text-xs text-amber-800">
+        No compressive strength entered: the tensile strength will use the KIC-based early-strength
+        estimate.
+      </p>
+    {/if}
   </div>
+
+  {#if blocking.length}
+    <div class="rounded border border-red-200 bg-red-50 p-2 text-xs text-red-800">
+      <p class="font-medium">Correct these inputs before running the maturity model:</p>
+      <ul class="list-disc pl-4">
+        {#each blocking as msg}<li>{msg}</li>{/each}
+      </ul>
+    </div>
+  {/if}
 
   <div class="flex items-center gap-3 flex-wrap">
     <button
       class="run-btn"
       class:dirty={isDirty}
+      disabled={blocking.length > 0}
       on:click={runMaturityModel}>
       Run Maturity Model
     </button>
@@ -370,6 +420,7 @@
   }
   .run-btn:hover  { background-color: #eff6ff; }
   .run-btn:active { background-color: #dbeafe; }
+  .run-btn:disabled { color: #9ca3af; border-color: #d1d5db; cursor: not-allowed; background-color: white; animation: none; }
   .run-btn.dirty  { animation: run-pulse 1.8s ease-in-out infinite; }
 
   @keyframes run-pulse {

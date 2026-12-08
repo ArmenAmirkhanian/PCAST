@@ -10,6 +10,7 @@
     hydrationModelResults,
     stressParams,
     updateStressParams,
+    DEFAULT_STRESS_PARAMS,
     stressResults,
     weatherHourlyData
   } from '$lib/stores/form';
@@ -21,6 +22,20 @@
   import { evaporationAssessment } from '$lib/stores/evaporation';
   import { EVAP_LIMIT_KG, EVAP_CAUTION_KG, KG_M2_H_TO_LB_FT2_H, hourSpanLabel } from '$lib/utils/evaporation';
   import WeatherSourceBadge from '$lib/components/ui/WeatherSourceBadge.svelte';
+  import FieldHelp from '$lib/components/ui/FieldHelp.svelte';
+  import { checkLimit, describeRange } from '$lib/guidance/validate';
+  import { sharedInputErrors } from '$lib/stores/validation';
+  import {
+    K_VALUE_PRESETS,
+    K_VALUE_REFERENCE,
+    presetKPci,
+    FRICTION_REFERENCE_TABLE,
+    FRICTION_REFERENCE,
+    BOND_BREAKER_TABLE,
+    BOND_BREAKER_REFERENCE,
+    CTE_COMPONENT_TABLE,
+    CTE_REFERENCE
+  } from '$lib/guidance/inputGuidance';
   import { runStressModel } from '$lib/models/stress/run';
   import { buildStressInput } from '$lib/models/stress/inputs';
   import type { CreepModel } from '$lib/models/stress/types';
@@ -86,6 +101,88 @@
   $: derivedMrShown = sys === 'us'
     ? `${mrFromCbr($stressParams.subgradeCbr).toFixed(0)} psi`
     : `${(mrFromCbr($stressParams.subgradeCbr) * PSI_TO_MPA).toFixed(1)} MPa`;
+
+  // ── CTE: entered as ×10⁻⁶ per degree (stored as 1/°F) ─────────────────
+  // Typing the full value (5.5e-6) also works: anything smaller than 0.001 is
+  // taken as already per-degree and scaled up.
+  $: cteUnit = sys === 'us' ? '×10⁻⁶ /°F' : '×10⁻⁶ /°C';
+  $: cteDisplay = Number.isFinite($stressParams.coteF)
+    ? Number(($stressParams.coteF * 1e6 * (sys === 'us' ? 1 : 1.8)).toFixed(2))
+    : '';
+  function onCteChange(e: Event) {
+    let v = (e.currentTarget as HTMLInputElement).valueAsNumber;
+    if (!Number.isFinite(v)) {
+      updateStressParams({ coteF: NaN });
+      return;
+    }
+    if (v !== 0 && Math.abs(v) < 1e-3) v *= 1e6;
+    updateStressParams({ coteF: (sys === 'us' ? v : v / 1.8) * 1e-6 });
+  }
+  /** Picks a typical k from the reference list (stored psi/in). */
+  function onKPreset(e: Event) {
+    const el = e.currentTarget as HTMLSelectElement;
+    const preset = K_VALUE_PRESETS.find((p) => p.id === el.value);
+    if (preset) updateStressParams({ kValue: presetKPci(preset.mpaPerM) });
+    el.value = '';
+  }
+  $: kPresetShown = (mpaPerM: number) =>
+    sys === 'us' ? `${presetKPci(mpaPerM)} psi/in` : `${mpaPerM} MPa/m`;
+
+  // ── Hard input limits (see $lib/guidance/limits.ts) ───────────────────
+  // Any error here disables the Run button until it is corrected.
+  const sig = (v: number) => Number(v.toPrecision(4));
+  $: fmtStress = (psi: number) => (sys === 'us' ? `${sig(psi)} psi` : `${sig(psi * PSI_TO_MPA)} MPa`);
+  $: fmtK = (pci: number) => (sys === 'us' ? `${sig(pci)} psi/in` : `${sig(pci * PCI_TO_MPA_PER_M)} MPa/m`);
+  $: fmtCte = (microPerF: number) =>
+    sys === 'us' ? `${sig(microPerF)} ×10⁻⁶ /°F` : `${sig(microPerF * 1.8)} ×10⁻⁶ /°C`;
+  $: paramErrors = (() => {
+    const p = $stressParams;
+    return {
+      setHour: checkLimit('setHour', setHour),
+      matureModulusPsi: checkLimit('matureModulusPsi', p.matureModulusPsi, { fmt: fmtStress }),
+      poissonRatio: checkLimit('poissonRatio', p.poissonRatio),
+      cote: checkLimit('coteMicroPerF', p.coteF * 1e6, { fmt: fmtCte }),
+      kValue: p.subgradeInput === 'k' ? checkLimit('kValue', p.kValue, { fmt: fmtK }) : null,
+      subgradeMrPsi:
+        p.subgradeInput === 'mr' ? checkLimit('subgradeMrPsi', p.subgradeMrPsi, { fmt: fmtStress }) : null,
+      subgradeCbr: p.subgradeInput === 'cbr' ? checkLimit('subgradeCbr', p.subgradeCbr) : null,
+      frictionCoefficient: checkLimit('frictionCoefficient', p.frictionCoefficient),
+      sawcutNormalized: checkLimit('sawcutNormalized', p.sawcutNormalized, { allowBlank: true }),
+      creepA1: checkLimit('creepA1', p.creepA1),
+      agingCoefficient:
+        p.creepModel === 'aemm' ? checkLimit('agingCoefficient', p.agingCoefficient) : null
+    };
+  })();
+  $: limitErrors = [
+    ...Object.values(paramErrors).filter((e): e is string => !!e),
+    ...$sharedInputErrors.stressBlocking
+  ];
+
+  // ── Advanced inputs: leave at default unless test data exist ──────────
+  const ADVANCED_KEYS = [
+    'matureModulusPsi',
+    'poissonRatio',
+    'frictionCoefficient',
+    'creepA1',
+    'creepModel',
+    'agingCoefficient',
+    'cebFipS'
+  ] as const;
+  $: advancedChanged = ADVANCED_KEYS.filter((k) => $stressParams[k] !== DEFAULT_STRESS_PARAMS[k]).length;
+  $: advancedHasError = !!(
+    paramErrors.matureModulusPsi ||
+    paramErrors.poissonRatio ||
+    paramErrors.frictionCoefficient ||
+    paramErrors.creepA1 ||
+    paramErrors.agingCoefficient
+  );
+  let advancedOpen = false;
+  $: if (advancedHasError) advancedOpen = true;
+  function resetAdvanced() {
+    const patch: Record<string, unknown> = {};
+    for (const k of ADVANCED_KEYS) patch[k] = DEFAULT_STRESS_PARAMS[k];
+    updateStressParams(patch);
+  }
 
   // ── Run state ──────────────────────────────────────────────────────────
   let isRunning = false;
@@ -204,6 +301,10 @@
   }
 
   async function runAnalysis() {
+    if (limitErrors.length) {
+      runError = 'Correct the highlighted inputs before running.';
+      return;
+    }
     isRunning = true;
     runError = '';
     issues = [];
@@ -691,7 +792,7 @@
   <div class="rounded-lg border bg-white p-4 shadow-sm">
     <h3 class="mb-1 text-lg font-semibold">Analysis Parameters</h3>
     <p class="mb-3 text-xs text-gray-500">
-      Values in US engineering units. Slab thickness ({fmt(($slabLayout.thickness as number) || 0, 2)} in)
+      Slab thickness ({fmt(($slabLayout.thickness as number) || 0, 2)} in)
       and joint spacing ({fmt(($slabLayout.jointSpacing as number) || 0, 1)} ft) are taken from the
       Slab Layout tab.
       {#if sawCutHourIndex !== undefined}
@@ -705,11 +806,14 @@
         continuous-until-cut behavior; otherwise the joint is treated as active throughout.
       {/if}
     </p>
+    <h4 class="mb-2 text-sm font-semibold text-gray-700">Project inputs — set these for your project</h4>
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       <label class="flex flex-col gap-1 text-sm">
-        <span class="font-medium">Final set time (hr after placement)</span>
-        <input type="number" min="1" max="71" step="1" class="rounded-lg border p-2"
+        <span class="font-medium">Final set time (hr after placement)<FieldHelp key="setHour" note={describeRange('setHour')} /></span>
+        <input type="number" step="1" class="rounded-lg border p-2"
+          class:border-red-500={!!paramErrors.setHour}
           bind:value={setHour} on:input={() => (userTouchedSetHour = true)} />
+        {#if paramErrors.setHour}<span class="text-xs text-red-700">{paramErrors.setHour}</span>{/if}
         <span class="text-xs text-gray-500">
           Enter <strong>final</strong> set (ASTM C403), not initial set. The slab is taken as
           stress-free at this hour: stress, creep and tensile strength are counted from it.
@@ -731,26 +835,21 @@
         {/if}
       </label>
       <label class="flex flex-col gap-1 text-sm">
-        <span class="font-medium">Mature modulus E (psi)</span>
-        <input type="number" min="0" step="100000" class="rounded-lg border p-2"
-          value={$stressParams.matureModulusPsi}
-          on:change={(e) => updateStressParams({ matureModulusPsi: +(e.currentTarget as HTMLInputElement).value })} />
-      </label>
-      <label class="flex flex-col gap-1 text-sm">
-        <span class="font-medium">Poisson's ratio ν</span>
-        <input type="number" min="0" max="0.49" step="0.01" class="rounded-lg border p-2"
-          value={$stressParams.poissonRatio}
-          on:change={(e) => updateStressParams({ poissonRatio: +(e.currentTarget as HTMLInputElement).value })} />
-      </label>
-      <label class="flex flex-col gap-1 text-sm">
-        <span class="font-medium">CTE α (1/°F)</span>
-        <input type="number" min="0" step="0.0000001" class="rounded-lg border p-2"
-          value={$stressParams.coteF}
-          on:change={(e) => updateStressParams({ coteF: +(e.currentTarget as HTMLInputElement).value })} />
+        <span class="font-medium">CTE α ({cteUnit})<FieldHelp key="cote" note={describeRange('coteMicroPerF', fmtCte)} /></span>
+        <input type="number" step="0.1" class="rounded-lg border p-2"
+          class:border-red-500={!!paramErrors.cote}
+          value={cteDisplay}
+          on:change={onCteChange} />
+        {#if paramErrors.cote}<span class="text-xs text-red-700">{paramErrors.cote}</span>{/if}
+        <span class="text-xs text-gray-500">
+          Enter the number in front of ×10⁻⁶, e.g. 5.5 for {sys === 'us' ? '5.5 × 10⁻⁶ /°F' : '5.5 × 10⁻⁶ /°C'}.
+          Scientific notation (5.5e-6) is also accepted. Default
+          {sys === 'us' ? '5.5 ×10⁻⁶ /°F' : '9.9 ×10⁻⁶ /°C'}.
+        </span>
       </label>
       <div class="flex flex-col gap-1 text-sm">
         <label class="flex flex-col gap-1">
-          <span class="font-medium">Subgrade support input</span>
+          <span class="font-medium">Subgrade support input<FieldHelp key="subgradeInput" /></span>
           <select class="rounded-lg border p-2"
             value={$stressParams.subgradeInput}
             on:change={(e) => updateStressParams({ subgradeInput: (e.currentTarget as HTMLSelectElement).value as SubgradeInputMode })}>
@@ -761,28 +860,45 @@
         </label>
         {#if $stressParams.subgradeInput === 'k'}
           <label class="flex flex-col gap-1">
-            <span class="font-medium">Subgrade k ({kUnit})</span>
-            <input type="number" min="1" step={sys === 'us' ? 10 : 1} class="rounded-lg border p-2"
+            <span class="font-medium">Subgrade k ({kUnit})<FieldHelp key="kValue" note={describeRange('kValue', fmtK)} /></span>
+            <input type="number" step={sys === 'us' ? 10 : 1} class="rounded-lg border p-2"
+              class:border-red-500={!!paramErrors.kValue}
               value={kDisplay}
               on:change={onKChange} />
           </label>
+          {#if paramErrors.kValue}<span class="text-xs text-red-700">{paramErrors.kValue}</span>{/if}
+          <select class="rounded-lg border p-1.5 text-xs text-gray-700" aria-label="Pick a typical k-value"
+            on:change={onKPreset}>
+            <option value="">Or pick a typical value…</option>
+            {#each K_VALUE_PRESETS.filter((p) => p.inScope) as preset}
+              <option value={preset.id}>{preset.label}: {kPresetShown(preset.mpaPerM)}</option>
+            {/each}
+          </select>
+          <span class="text-xs text-gray-500">
+            Default {sys === 'us' ? '200 psi/in' : `${(200 * PCI_TO_MPA_PER_M).toFixed(1)} MPa/m`}.
+            Use a geotechnical value when one exists.
+          </span>
         {:else if $stressParams.subgradeInput === 'mr'}
           <label class="flex flex-col gap-1">
-            <span class="font-medium">Subgrade M<sub>R</sub> ({mrUnit})</span>
-            <input type="number" min="0" step={sys === 'us' ? 500 : 1} class="rounded-lg border p-2"
+            <span class="font-medium">Subgrade M<sub>R</sub> ({mrUnit})<FieldHelp key="subgradeMrPsi" note={describeRange('subgradeMrPsi', fmtStress)} /></span>
+            <input type="number" step={sys === 'us' ? 500 : 1} class="rounded-lg border p-2"
+              class:border-red-500={!!paramErrors.subgradeMrPsi}
               value={mrDisplay}
               on:change={onMrChange} />
           </label>
+          {#if paramErrors.subgradeMrPsi}<span class="text-xs text-red-700">{paramErrors.subgradeMrPsi}</span>{/if}
           <span class="text-xs text-gray-500">
             k = M<sub>R</sub> / 19.4 = <strong>{effectiveKShown}</strong> (AASHTO 1993, static k, no base layer)
           </span>
         {:else}
           <label class="flex flex-col gap-1">
-            <span class="font-medium">Subgrade CBR (%)</span>
-            <input type="number" min="0" step="0.5" class="rounded-lg border p-2"
+            <span class="font-medium">Subgrade CBR (%)<FieldHelp key="subgradeCbr" note={describeRange('subgradeCbr')} /></span>
+            <input type="number" step="0.5" class="rounded-lg border p-2"
+              class:border-red-500={!!paramErrors.subgradeCbr}
               value={$stressParams.subgradeCbr}
               on:change={onCbrChange} />
           </label>
+          {#if paramErrors.subgradeCbr}<span class="text-xs text-red-700">{paramErrors.subgradeCbr}</span>{/if}
           <span class="text-xs text-gray-500">
             M<sub>R</sub> = 1500 × CBR = {derivedMrShown}; k = M<sub>R</sub> / 19.4 =
             <strong>{effectiveKShown}</strong> (AASHTO 1993, static k, no base layer)
@@ -796,25 +912,21 @@
         {/if}
       </div>
       <label class="flex flex-col gap-1 text-sm">
-        <span class="font-medium">Friction k<sub>h</sub> (psi/in)</span>
-        <input type="number" min="0" step="0.1" class="rounded-lg border p-2"
-          value={$stressParams.frictionCoefficient}
-          on:change={(e) => updateStressParams({ frictionCoefficient: +(e.currentTarget as HTMLInputElement).value })} />
-      </label>
-      <label class="flex flex-col gap-1 text-sm">
-        <span class="font-medium">Saw-cut depth ratio α = a/h</span>
-        <input type="number" min="0" max="0.7" step="0.01" class="rounded-lg border p-2"
+        <span class="font-medium">Saw-cut depth ratio α = a/h<FieldHelp key="sawcutNormalized" note={describeRange('sawcutNormalized')} /></span>
+        <input type="number" step="0.01" class="rounded-lg border p-2"
+          class:border-red-500={!!paramErrors.sawcutNormalized}
           placeholder="e.g., 0.25 or 0.33"
           value={$stressParams.sawcutNormalized}
           on:change={(e) => {
             const v = (e.currentTarget as HTMLInputElement).value;
             updateStressParams({ sawcutNormalized: v === '' ? '' : +v });
           }} />
+        {#if paramErrors.sawcutNormalized}<span class="text-xs text-red-700">{paramErrors.sawcutNormalized}</span>{/if}
         <span class="text-xs text-gray-500">
           The cut depth <em>a</em> as a fraction of slab thickness <em>h</em> (a decimal, not a
           length). Typical values: 0.25 (cut to one-quarter depth, D/4, common for conventional
           saws) and 0.33 (D/3, often specified on stabilized bases or for longitudinal joints).
-          Valid range 0–0.7. Leave blank for a free joint with no cut.
+          Leave blank for a free joint with no cut.
         </span>
         {#if typeof $stressParams.sawcutNormalized === 'number' && $stressParams.sawcutNormalized > 0 && typeof $slabLayout.thickness === 'number' && $slabLayout.thickness > 0}
           {@const cutIn = $stressParams.sawcutNormalized * $slabLayout.thickness}
@@ -825,46 +937,207 @@
           </span>
         {/if}
       </label>
-      <label class="flex flex-col gap-1 text-sm">
-        <span class="font-medium">Creep coefficient a₁</span>
-        <input type="number" min="0" step="0.1" class="rounded-lg border p-2"
-          value={$stressParams.creepA1}
-          on:change={(e) => updateStressParams({ creepA1: +(e.currentTarget as HTMLInputElement).value })} />
-      </label>
-      <label class="flex flex-col gap-1 text-sm">
-        <span class="font-medium">Creep model</span>
-        <select class="rounded-lg border p-2"
-          value={$stressParams.creepModel}
-          on:change={(e) => updateStressParams({ creepModel: (e.currentTarget as HTMLSelectElement).value as CreepModel })}>
-          <option value="hydration">Hydration E(t) — consistent (default)</option>
-          <option value="cebFip">CEB-FIP / EC2 β_cc(t)</option>
-          <option value="aemm">Age-adjusted EMM (χ)</option>
-        </select>
-        <span class="text-xs text-gray-500">How the bounded aging modulus feeds the creep compliance</span>
-      </label>
-      {#if $stressParams.creepModel === 'cebFip'}
-        <label class="flex flex-col gap-1 text-sm">
-          <span class="font-medium">Cement type (s)</span>
-          <select class="rounded-lg border p-2"
-            value={$stressParams.cebFipS}
-            on:change={(e) => updateStressParams({ cebFipS: +(e.currentTarget as HTMLSelectElement).value })}>
-            <option value={0.2}>Rapid-hardening (s = 0.20)</option>
-            <option value={0.25}>Normal (s = 0.25)</option>
-            <option value={0.38}>Slow-hardening (s = 0.38)</option>
-          </select>
-          <span class="text-xs text-gray-500">β<sub>cc</sub>(t) = exp[s·(1 − √(28/t))]</span>
-        </label>
-      {/if}
-      {#if $stressParams.creepModel === 'aemm'}
-        <label class="flex flex-col gap-1 text-sm">
-          <span class="font-medium">Aging coefficient χ</span>
-          <input type="number" min="0.5" max="1" step="0.05" class="rounded-lg border p-2"
-            value={$stressParams.agingCoefficient}
-            on:change={(e) => updateStressParams({ agingCoefficient: +(e.currentTarget as HTMLInputElement).value })} />
-          <span class="text-xs text-gray-500">Trost/Bažant; 0.8 typical (χ = 1 → standard EMM)</span>
-        </label>
-      {/if}
     </div>
+
+    <!-- Advanced: engineering inputs field users should not normally change -->
+    <details class="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-3" bind:open={advancedOpen}>
+      <summary class="cursor-pointer text-sm font-semibold text-gray-700">
+        Advanced inputs — leave at default unless you have test data
+        {#if advancedChanged}
+          <span class="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">
+            {advancedChanged} changed from default
+          </span>
+        {/if}
+      </summary>
+      <p class="mt-2 text-xs text-gray-600">
+        These describe the concrete and the model rather than the project, and are rarely known in
+        the field. The defaults are reasonable for a typical paving mix on an unbound granular base.
+        {#if advancedChanged}
+          <button type="button" class="ml-1 text-blue-600 underline" on:click={resetAdvanced}>
+            Reset all advanced inputs to defaults
+          </button>
+        {/if}
+      </p>
+      <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <label class="flex flex-col gap-1 text-sm">
+          <span class="font-medium">Mature modulus E (psi)<FieldHelp key="matureModulusPsi" note={describeRange('matureModulusPsi')} /></span>
+          <input type="number" step="100000" class="rounded-lg border p-2"
+            class:border-red-500={!!paramErrors.matureModulusPsi}
+            value={$stressParams.matureModulusPsi}
+            on:change={(e) => updateStressParams({ matureModulusPsi: +(e.currentTarget as HTMLInputElement).value })} />
+          {#if paramErrors.matureModulusPsi}<span class="text-xs text-red-700">{paramErrors.matureModulusPsi}</span>{/if}
+          <span class="text-xs text-gray-500">Default {DEFAULT_STRESS_PARAMS.matureModulusPsi.toLocaleString()} psi</span>
+        </label>
+        <label class="flex flex-col gap-1 text-sm">
+          <span class="font-medium">Poisson's ratio ν<FieldHelp key="poissonRatio" note={describeRange('poissonRatio')} /></span>
+          <input type="number" step="0.01" class="rounded-lg border p-2"
+            class:border-red-500={!!paramErrors.poissonRatio}
+            value={$stressParams.poissonRatio}
+            on:change={(e) => updateStressParams({ poissonRatio: +(e.currentTarget as HTMLInputElement).value })} />
+          {#if paramErrors.poissonRatio}<span class="text-xs text-red-700">{paramErrors.poissonRatio}</span>{/if}
+          <span class="text-xs text-gray-500">Default {DEFAULT_STRESS_PARAMS.poissonRatio}</span>
+        </label>
+        <label class="flex flex-col gap-1 text-sm">
+          <span class="font-medium">Friction k<sub>h</sub> (psi/in)<FieldHelp key="frictionCoefficient" note={describeRange('frictionCoefficient')} /></span>
+          <input type="number" step="0.1" class="rounded-lg border p-2"
+            class:border-red-500={!!paramErrors.frictionCoefficient}
+            value={$stressParams.frictionCoefficient}
+            on:change={(e) => updateStressParams({ frictionCoefficient: +(e.currentTarget as HTMLInputElement).value })} />
+          {#if paramErrors.frictionCoefficient}<span class="text-xs text-red-700">{paramErrors.frictionCoefficient}</span>{/if}
+          <span class="text-xs text-gray-500">
+            Default {DEFAULT_STRESS_PARAMS.frictionCoefficient} (unstabilized granular subbase). The tool
+            assumes an unbound granular base.
+          </span>
+        </label>
+        <label class="flex flex-col gap-1 text-sm">
+          <span class="font-medium">Creep coefficient a₁<FieldHelp key="creepA1" note={describeRange('creepA1')} /></span>
+          <input type="number" step="0.1" class="rounded-lg border p-2"
+            class:border-red-500={!!paramErrors.creepA1}
+            value={$stressParams.creepA1}
+            on:change={(e) => updateStressParams({ creepA1: +(e.currentTarget as HTMLInputElement).value })} />
+          {#if paramErrors.creepA1}<span class="text-xs text-red-700">{paramErrors.creepA1}</span>{/if}
+          <span class="text-xs text-gray-500">Default {DEFAULT_STRESS_PARAMS.creepA1}</span>
+        </label>
+        <label class="flex flex-col gap-1 text-sm">
+          <span class="font-medium">Creep model<FieldHelp key="creepModel" /></span>
+          <select class="rounded-lg border p-2"
+            value={$stressParams.creepModel}
+            on:change={(e) => updateStressParams({ creepModel: (e.currentTarget as HTMLSelectElement).value as CreepModel })}>
+            <option value="hydration">Hydration E(t) — consistent (default)</option>
+            <option value="cebFip">CEB-FIP / EC2 β_cc(t)</option>
+            <option value="aemm">Age-adjusted EMM (χ)</option>
+          </select>
+          <span class="text-xs text-gray-500">How the bounded aging modulus feeds the creep compliance</span>
+        </label>
+        {#if $stressParams.creepModel === 'cebFip'}
+          <label class="flex flex-col gap-1 text-sm">
+            <span class="font-medium">Cement type (s)<FieldHelp key="cebFipS" /></span>
+            <select class="rounded-lg border p-2"
+              value={$stressParams.cebFipS}
+              on:change={(e) => updateStressParams({ cebFipS: +(e.currentTarget as HTMLSelectElement).value })}>
+              <option value={0.2}>Rapid-hardening (s = 0.20)</option>
+              <option value={0.25}>Normal (s = 0.25)</option>
+              <option value={0.38}>Slow-hardening (s = 0.38)</option>
+            </select>
+            <span class="text-xs text-gray-500">β<sub>cc</sub>(t) = exp[s·(1 − √(28/t))]</span>
+          </label>
+        {/if}
+        {#if $stressParams.creepModel === 'aemm'}
+          <label class="flex flex-col gap-1 text-sm">
+            <span class="font-medium">Aging coefficient χ<FieldHelp key="agingCoefficient" note={describeRange('agingCoefficient')} /></span>
+            <input type="number" step="0.05" class="rounded-lg border p-2"
+              class:border-red-500={!!paramErrors.agingCoefficient}
+              value={$stressParams.agingCoefficient}
+              on:change={(e) => updateStressParams({ agingCoefficient: +(e.currentTarget as HTMLInputElement).value })} />
+            {#if paramErrors.agingCoefficient}<span class="text-xs text-red-700">{paramErrors.agingCoefficient}</span>{/if}
+            <span class="text-xs text-gray-500">Trost/Bažant; 0.8 typical (χ = 1 → standard EMM)</span>
+          </label>
+        {/if}
+      </div>
+    </details>
+
+    <!-- Typical values reference (TAC comments 60–65) -->
+    <details class="mt-3 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
+      <summary class="cursor-pointer text-sm font-semibold text-gray-700">
+        Typical values reference
+      </summary>
+      <div class="mt-3 space-y-4 text-xs text-gray-700">
+        <div>
+          <p class="mb-1 font-semibold">Recommended ranges (US customary units)</p>
+          <table class="min-w-full border text-left">
+            <thead class="bg-gray-100">
+              <tr>
+                <th class="border px-2 py-1">Input</th>
+                <th class="border px-2 py-1">Default</th>
+                <th class="border px-2 py-1">Typical</th>
+                <th class="border px-2 py-1">Allowed (hard limit)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td class="border px-2 py-1">CTE</td><td class="border px-2 py-1">5.5 ×10⁻⁶ /°F</td><td class="border px-2 py-1">4.1–7.3 ×10⁻⁶ /°F; lower for limestone, higher for siliceous aggregate</td><td class="border px-2 py-1">{describeRange('coteMicroPerF')}</td></tr>
+              <tr><td class="border px-2 py-1">Subgrade k</td><td class="border px-2 py-1">200 psi/in</td><td class="border px-2 py-1">≈ 89 (clay) to ≈ 145 (sand-gravel subbase) psi/in</td><td class="border px-2 py-1">{describeRange('kValue')}</td></tr>
+              <tr><td class="border px-2 py-1">Subgrade CBR</td><td class="border px-2 py-1">3 %</td><td class="border px-2 py-1">2–8 clays; 70–90 crushed stone</td><td class="border px-2 py-1">{describeRange('subgradeCbr')}</td></tr>
+              <tr><td class="border px-2 py-1">Saw-cut depth a/h</td><td class="border px-2 py-1">0.25</td><td class="border px-2 py-1">0.25–0.33</td><td class="border px-2 py-1">{describeRange('sawcutNormalized')}</td></tr>
+              <tr><td class="border px-2 py-1">Mature modulus E</td><td class="border px-2 py-1">4,500,000 psi</td><td class="border px-2 py-1">≈ 3.1–4.4 million psi (ACI 318, f′c 3,000–6,000 psi)</td><td class="border px-2 py-1">{describeRange('matureModulusPsi')}</td></tr>
+              <tr><td class="border px-2 py-1">Poisson's ratio</td><td class="border px-2 py-1">0.15</td><td class="border px-2 py-1">0.15–0.20</td><td class="border px-2 py-1">{describeRange('poissonRatio')}</td></tr>
+              <tr><td class="border px-2 py-1">Friction</td><td class="border px-2 py-1">1.5</td><td class="border px-2 py-1">1.5 for unstabilized granular subbase (table below)</td><td class="border px-2 py-1">{describeRange('frictionCoefficient')}</td></tr>
+              <tr><td class="border px-2 py-1">Creep a₁</td><td class="border px-2 py-1">1</td><td class="border px-2 py-1">Leave at default</td><td class="border px-2 py-1">{describeRange('creepA1')}</td></tr>
+              <tr><td class="border px-2 py-1">Aging coefficient χ</td><td class="border px-2 py-1">0.8</td><td class="border px-2 py-1">0.6–0.9</td><td class="border px-2 py-1">{describeRange('agingCoefficient')}</td></tr>
+            </tbody>
+          </table>
+          <p class="mt-1 text-gray-500">
+            Regional values (aggregate sources, soils) can differ: prefer project test data or the
+            agency's published values where they exist.
+          </p>
+        </div>
+
+        <div>
+          <p class="mb-1 font-semibold">Subgrade k by support type</p>
+          <table class="border text-left">
+            <thead class="bg-gray-100"><tr><th class="border px-2 py-1">Support</th><th class="border px-2 py-1">k</th></tr></thead>
+            <tbody>
+              {#each K_VALUE_PRESETS as preset}
+                <tr>
+                  <td class="border px-2 py-1">{preset.label}{preset.inScope ? '' : ' (stabilized; outside tool scope)'}</td>
+                  <td class="border px-2 py-1">{presetKPci(preset.mpaPerM)} psi/in ({preset.mpaPerM} MPa/m)</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+          <p class="mt-1 text-gray-500">{K_VALUE_REFERENCE}</p>
+        </div>
+
+        <div>
+          <p class="mb-1 font-semibold">Coefficient of thermal expansion of concrete constituents</p>
+          <table class="border text-left">
+            <thead class="bg-gray-100"><tr><th class="border px-2 py-1">Component</th><th class="border px-2 py-1">×10⁻⁶ /°F</th><th class="border px-2 py-1">×10⁻⁶ /°C</th></tr></thead>
+            <tbody>
+              {#each CTE_COMPONENT_TABLE as row}
+                <tr><td class="border px-2 py-1">{row.component}</td><td class="border px-2 py-1">{row.perF}</td><td class="border px-2 py-1">{row.perC}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+          <p class="mt-1 text-gray-500">
+            Rock rows are the aggregate itself, not concrete. Coarse aggregate is most of the
+            concrete volume, so it governs the concrete CTE, which falls between the aggregate and
+            the cement paste. {CTE_REFERENCE}
+          </p>
+        </div>
+
+        <div>
+          <p class="mb-1 font-semibold">Coefficient of friction by subbase type</p>
+          <table class="border text-left">
+            <thead class="bg-gray-100"><tr><th class="border px-2 py-1">Subbase</th><th class="border px-2 py-1">Coefficient of friction</th></tr></thead>
+            <tbody>
+              {#each FRICTION_REFERENCE_TABLE as row}
+                <tr><td class="border px-2 py-1">{row.subbase}</td><td class="border px-2 py-1">{row.coefficient.toFixed(1)}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+          <p class="mt-1 text-gray-500">
+            {FRICTION_REFERENCE} The tool currently models an unbound granular base only, so leave
+            the friction at its default. Stabilized subbases are listed for reference.
+          </p>
+        </div>
+
+        <div>
+          <p class="mb-1 font-semibold">Bond breakers on stabilized subbases</p>
+          <table class="border text-left">
+            <thead class="bg-gray-100"><tr><th class="border px-2 py-1">Material</th><th class="border px-2 py-1">Comments</th></tr></thead>
+            <tbody>
+              {#each BOND_BREAKER_TABLE as row}
+                <tr><td class="border px-2 py-1">{row.material}</td><td class="border px-2 py-1">{row.comment}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+          <p class="mt-1 text-gray-500">
+            {BOND_BREAKER_REFERENCE} The reference gives no friction values for a bond breaker, and
+            stabilized bases are outside the current scope of the tool.
+          </p>
+        </div>
+      </div>
+    </details>
+
     <p class="mt-3 text-xs text-gray-500">
       α<sub>u</sub> = {fmt(alphaUltimate(), 3)}
       {#if $hydrationModelResults['schindler-folliard']}
@@ -877,11 +1150,20 @@
     <button
       class="rounded-lg bg-blue-600 px-5 py-2 text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-gray-400"
       on:click={runAnalysis}
-      disabled={isRunning || !!missingInputs.length}>
+      disabled={isRunning || !!missingInputs.length || !!limitErrors.length}>
       {#if isRunning}Running…{:else}Run Stress &amp; Creep Analysis{/if}
     </button>
     {#if runError}<span class="text-sm text-red-600">{runError}</span>{/if}
   </div>
+
+  {#if limitErrors.length}
+    <div class="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+      <p class="mb-1 font-medium">Correct these inputs before running the analysis:</p>
+      <ul class="list-disc space-y-0.5 pl-4">
+        {#each limitErrors as msg}<li>{msg}</li>{/each}
+      </ul>
+    </div>
+  {/if}
 
   {#if issues.length}
     <div class="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">
@@ -1045,6 +1327,39 @@
 
     <div class="rounded-lg border bg-white p-4 shadow-sm">
       <div class="h-[360px] w-full" bind:this={chartStress}></div>
+      <details class="mt-2 rounded border border-gray-200 bg-gray-50 p-2 text-xs text-gray-700">
+        <summary class="cursor-pointer font-medium text-gray-800">How to read this chart</summary>
+        <ul class="mt-1 list-disc space-y-1 pl-4">
+          <li>
+            The <strong>red curve</strong> is the tension the slab carries, after creep, on whichever
+            face is in more tension. The <strong>green dashed curve</strong> is the tensile strength
+            the concrete has gained so far. Cracking is predicted when the red curve reaches the
+            green one. The gap between them is the margin; the σ/f<sub>t</sub> column of the table
+            gives it as a ratio (1.0 = cracking).
+          </li>
+          <li>
+            The <strong>blue dashed line</strong> is the planned saw-cut. What you want to see is the
+            red curve staying below the green curve until after that line. A
+            <strong>red dashed line</strong> before the saw-cut means the slab cracks on its own
+            before it is cut, and the verdict above will say the saw-cut is too late.
+          </li>
+          <li>
+            Stress rises and falls with the daily temperature cycle. Watch the first night after
+            placement: the concrete cools while its strength is still low.
+          </li>
+          <li>
+            Once the joint is cut (or the slab cracks) restraint is relieved and the stress drops.
+          </li>
+          <li>
+            If the margin is small, the usual levers are an earlier saw-cut, a shorter joint
+            spacing, or a smaller early-age temperature drop (placement time and concrete
+            temperature).
+          </li>
+          {#if rainSpans.length}
+            <li>Hatched bands are forecast rain, from which point the results are not reliable.</li>
+          {/if}
+        </ul>
+      </details>
       <p class="mt-2 text-xs text-gray-600">
         <strong>Governing face:</strong> the slab surface, top or bottom, in greater tension at that
         hour. When the top of the slab is cooler than the bottom (typically overnight), curling puts
@@ -1077,6 +1392,24 @@
     </div>
     <div class="rounded-lg border bg-white p-4 shadow-sm">
       <div class="h-[360px] w-full" bind:this={chartFibre}></div>
+      <details class="mt-2 rounded border border-gray-200 bg-gray-50 p-2 text-xs text-gray-700">
+        <summary class="cursor-pointer font-medium text-gray-800">How to read this chart</summary>
+        <ul class="mt-1 list-disc space-y-1 pl-4">
+          <li>
+            Each curve is the creep-adjusted stress on one face of the slab (tension positive). The
+            red curve on the chart above is the larger of the two at each hour.
+          </li>
+          <li>
+            The top face goes into tension when the top is cooler than the bottom (typically
+            overnight); the bottom face when the top is warmer (typically afternoon). Where the
+            curves cross, the gradient has reversed and tension has moved to the other face.
+          </li>
+          <li>
+            Look for which face carries the highest tension and at what hour. That is the face and
+            time of day the cracking check above is driven by.
+          </li>
+        </ul>
+      </details>
       <p class="mt-2 text-xs text-gray-500">
         Top and bottom extreme-fiber stresses after creep relaxation. Crossing of the two
         curves indicates a diurnal gradient reversal that shifts tension between faces.
@@ -1084,6 +1417,23 @@
     </div>
     <div class="rounded-lg border bg-white p-4 shadow-sm">
       <div class="h-[360px] w-full" bind:this={chartKI}></div>
+      <details class="mt-2 rounded border border-gray-200 bg-gray-50 p-2 text-xs text-gray-700">
+        <summary class="cursor-pointer font-medium text-gray-800">How to read this chart</summary>
+        <ul class="mt-1 list-disc space-y-1 pl-4">
+          <li>
+            K<sub>ᵢ</sub> measures how strongly the stress concentrates at the tip of the saw-cut,
+            which is what drives a crack down from the cut so that it forms at the joint.
+          </li>
+          <li>
+            It is zero before the cut is made, with no saw-cut depth entered, and after a natural
+            crack (the crack has already run through the section).
+          </li>
+          <li>
+            Read it as a relative indicator of when the joint is loaded hardest. The saw-cut verdict
+            above is based on stress versus strength, not on this chart.
+          </li>
+        </ul>
+      </details>
       {#if elasticKIHidden}
         <p class="mt-2 text-xs text-gray-500">
           The elastic Kᵢ starts hidden for the same reason as the elastic total above — it is an

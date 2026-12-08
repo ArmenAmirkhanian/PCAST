@@ -236,7 +236,7 @@ export const DEFAULT_STRESS_PARAMS: StressParamsForm = {
   subgradeMrPsi:       4000,
   subgradeCbr:         3,
   frictionCoefficient: 1.5,
-  matureModulusPsi:    4_000_000,
+  matureModulusPsi:    4_500_000,
   sawcutNormalized:    0.25,
   creepA1:             1,
   creepModel:          'hydration',

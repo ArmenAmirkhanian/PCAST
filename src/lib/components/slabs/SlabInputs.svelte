@@ -8,6 +8,8 @@
   import { slabLayout, updateSlabLayout } from '$lib/stores/form';
   import { buildWholeHours } from '$lib/utils/time';
   import type { UnitSystem } from '$lib/types';
+  import FieldHelp from '$lib/components/ui/FieldHelp.svelte';
+  import { sharedInputErrors } from '$lib/stores/validation';
 
   const HOURS = buildWholeHours();
   const JOINT_TYPES = ['Aggregate Interlock', 'Aggregate Interlock with Dowels'] as const;
@@ -64,18 +66,22 @@
 <div class="space-y-4">
   <div class="flex flex-col gap-1">
     <label class="font-medium" for="slab-thickness">
-      Slab Thickness ({thicknessUnit(sys)})
+      Slab Thickness ({thicknessUnit(sys)})<FieldHelp key="thickness" />
     </label>
     <input
       id="slab-thickness"
       type="number"
       class="border rounded-lg p-2"
+      class:border-red-500={!!$sharedInputErrors.thickness}
       value={thicknessVal}
       min="0"
       step={thicknessStep(sys)}
       placeholder={thicknessPlaceholder(sys)}
       inputmode="decimal"
       on:change={onThicknessChange} />
+    {#if $sharedInputErrors.thickness}
+      <p class="text-xs text-red-700">{$sharedInputErrors.thickness}</p>
+    {/if}
     {#if thicknessConverted}
       <p class="text-xs text-red-600">Value automatically converted from {sysLabel(thicknessEnteredInSys as UnitSystem)} system; may contain some conversion error.</p>
     {/if}
@@ -83,18 +89,22 @@
 
   <div class="flex flex-col gap-1">
     <label class="font-medium" for="joint-spacing">
-      Joint Spacing ({spacingUnit(sys)})
+      Joint Spacing ({spacingUnit(sys)})<FieldHelp key="jointSpacing" />
     </label>
     <input
       id="joint-spacing"
       type="number"
       class="border rounded-lg p-2"
+      class:border-red-500={!!$sharedInputErrors.jointSpacing}
       value={spacingVal}
       min="0"
       step={spacingStep(sys)}
       placeholder={spacingPlaceholder(sys)}
       inputmode="decimal"
       on:change={onSpacingChange} />
+    {#if $sharedInputErrors.jointSpacing}
+      <p class="text-xs text-red-700">{$sharedInputErrors.jointSpacing}</p>
+    {/if}
     <p class="text-xs text-gray-600">
       The model analyzes one slab strip between two parallel joints, so it takes a single spacing.
       Enter the transverse joint spacing (the panel length along the paving direction). If the
