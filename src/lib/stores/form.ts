@@ -136,6 +136,8 @@ export type MaturityPoint = {
   strength: number;
   /** Age-appropriate compressive strength (psi); present only with f'c input */
   compressiveStrength?: number;
+  /** Fracture toughness K_IC (MPa·√m) from set time onward; drives joint activation */
+  kic?: number;
 };
 export const maturityResultsStore = writable<MaturityPoint[] | null>(null);
 
@@ -214,7 +216,8 @@ export type StressParamsForm = {
   subgradeMrPsi: number;
   /** Subgrade soaked CBR (%) */
   subgradeCbr: number;
-  /** Horizontal slab-base restraint coefficient (psi/in) */
+  /** Slab–base friction coefficient μ (dimensionless; converted to k_h in psi/in
+   *  by $lib/models/stress/friction before the model runs) */
   frictionCoefficient: number;
   /** Fully-hydrated / 28-day elastic modulus (psi) */
   matureModulusPsi: number;

@@ -48,11 +48,11 @@ function model(strength: number | undefined, extra: Partial<StressModelInput> = 
   };
 }
 
-// Demands for this fixture run ~303 psi at hour 10 up to ~350 psi at hour 17
-// (continuous regime), so 200 psi cracks immediately, 330 psi cracks mid-window
+// Demands for this fixture run ~353 psi at hour 10 up to ~400 psi at hour 17
+// (continuous regime), so 200 psi cracks immediately, 380 psi cracks mid-window
 // (around hour 15) and 5000 psi never cracks.
 const CRACKS_EARLY = 200;
-const CRACKS_MIDWAY = 330;
+const CRACKS_MIDWAY = 380;
 const NEVER_CRACKS = 5000;
 
 // ---------------------------------------------------------------------------
@@ -160,8 +160,12 @@ describe('natural cracking – strength reached before the saw-cut', () => {
     const bare = runStressModel(model(undefined)); // same hour, still continuous
     const cracked = out.hourlyResults.find((r) => r.hour === crackHour)!;
     const continuous = bare.hourlyResults.find((r) => r.hour === crackHour)!;
-    expect(Math.abs(continuous.normalStress)).toBeGreaterThan(1);
-    expect(Math.abs(cracked.normalStress)).toBeLessThan(Math.abs(continuous.normalStress));
+    expect(continuous.axialRestraint).toBe(1);
+    expect(cracked.axialRestraint).toBeLessThan(0.05);
+    // The crack hour carries a release increment that unloads the axial tension
+    // built up while the slab was continuous.
+    expect(cracked.releaseNormalStress).toBeLessThan(-1);
+    expect(continuous.releaseNormalStress).toBe(0);
     // …and the reported demand at that hour drops below the demand that broke it.
     const relieved = out.creepResults.find((c) => c.hour === crackHour)!;
     expect(relieved.creepMaxTensile).toBeLessThan(out.cracking.crackDemand!);

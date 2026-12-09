@@ -2210,7 +2210,7 @@
                 <tr><td>Subgrade resilient modulus</td><td class="mono">M<sub>R</sub></td><td class="mono num">{fmtFixed(snap.stressParams.subgradeMrPsi, 0)} psi</td></tr>
               {/if}
               <tr><td>Modulus of subgrade reaction{snap.stressParams.subgradeInput === 'k' ? '' : ' (AASHTO 1993: M_R ÷ 19.4, static)'}</td><td class="mono">k</td><td class="mono num">{fmtFixed(effectiveKValue(snap.stressParams), 0)} psi/in</td></tr>
-              <tr><td>Slab–base friction</td><td class="mono">k<sub>h</sub></td><td class="mono num">{fmt(snap.stressParams.frictionCoefficient)} psi/in</td></tr>
+              <tr><td>Slab–base friction coefficient</td><td class="mono">μ</td><td class="mono num">{fmt(snap.stressParams.frictionCoefficient)}</td></tr>
               <tr><td>Normalized saw-cut depth</td><td class="mono">a/h</td><td class="mono num">{snap.stressParams.sawcutNormalized === '' ? 'Free joint' : fmt(snap.stressParams.sawcutNormalized as number)}</td></tr>
               <tr><td>Creep coefficient</td><td class="mono">a₁</td><td class="mono num">{fmt(snap.stressParams.creepA1)}</td></tr>
             </tbody>
@@ -2257,6 +2257,14 @@
               <p class="callout">
                 <strong>Cracking check not applicable.</strong> The transverse joint is modeled as active for the whole window, so there is no
                 continuous phase in which the slab could crack naturally.
+              </p>
+            {/if}
+            {#if crackCheck.jointActivationHour !== undefined}
+              <p class="callout">
+                <strong>Joint activation.</strong> The saw-cut joint is predicted to crack through at
+                {when(crackCheck.jointActivationHour)}, when the creep-adjusted K<sub>I</sub> at the
+                saw-cut tip reaches the fracture toughness; from that hour it is analyzed as a free
+                joint.
               </p>
             {/if}
             {#if crackCheck.exceedanceHoursAfterRelief.length}

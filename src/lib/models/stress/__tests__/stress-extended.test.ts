@@ -293,11 +293,9 @@ describe('buildStressInput', () => {
 // ---------------------------------------------------------------------------
 
 describe('runStressModel – per-DOF joint compatibility solve', () => {
-  it('keeps the normal-DOF reaction when only the rotational DOF is singular', () => {
-    // Zero gradient → zero pseudo-gradient → θ = 0 → rotational plate stiffness 0;
-    // with rotationalStiffnessOverE = 0 the rotational DOF is singular. The normal
-    // DOF is well-posed (non-zero uniform ΔT + normal joint stiffness) and must
-    // retain its reaction — a shared-determinant solve would zero it.
+  it('keeps the normal-DOF reaction when the rotational DOF is free and unloaded', () => {
+    // Zero gradient and a rotationally free joint: the rotational DOF carries
+    // nothing, and must not take the (well-posed, loaded) normal DOF with it.
     const inputs = makeHourlyInputs(10, 20, 3_000_000, -10, 0);
     const out = runStressModel({
       ...BASE_INPUT,
@@ -311,14 +309,13 @@ describe('runStressModel – per-DOF joint compatibility solve', () => {
     });
     const active = out.hourlyResults.filter((r) => r.elasticModulus > 0);
     expect(active.some((r) => Math.abs(r.jointNormalForce) > 1e-6)).toBe(true);
-    // rotational DOF is singular → moment reaction zero, recorded as a warning
     expect(active.every((r) => Math.abs(r.jointMomentPerH) < 1e-9)).toBe(true);
-    expect(out.warnings.some((w) => /rotational-DOF/.test(w))).toBe(true);
+    // The joint stiffness is evaluated per unit load, so an unloaded DOF is not
+    // a singular one and raises no diagnostic.
+    expect(active.every((r) => r.solverOk)).toBe(true);
+    expect(out.warnings.some((w) => /DOF/.test(w))).toBe(false);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Saw-cut timing: continuous (infinite) slab until the joint is cut
 // ---------------------------------------------------------------------------
 
 describe('runStressModel – saw-cut timing regime', () => {
@@ -379,9 +376,15 @@ describe('runStressModel – saw-cut timing regime', () => {
   it('moving the saw-cut later changes the stress history (timing matters)', () => {
     const early = runStressModel(sawcut({ sawCutHour: 12 }));
     const late = runStressModel(sawcut({ sawCutHour: 18 }));
-    const earlySum = early.hourlyResults.reduce((s, r) => s + r.totalStress, 0);
-    const lateSum = late.hourlyResults.reduce((s, r) => s + r.totalStress, 0);
-    expect(earlySum).not.toBeCloseTo(lateSum, 3);
+    // Between the two cuts one slab is jointed and the other still continuous.
+    const at = (o: typeof early, hour: number) =>
+      o.creepResults.find((r) => r.hour === hour)!.creepMaxTensile;
+    expect(at(late, 15)).toBeGreaterThan(at(early, 15) + 1e-3);
+    // …and only the cut slab has a notch for K_I to act on.
+    const ki = (o: typeof early, hour: number) =>
+      o.creepResults.find((r) => r.hour === hour)!.creepKI;
+    expect(ki(late, 15)).toBe(0);
+    expect(ki(early, 15)).toBeGreaterThan(0);
   });
 
   it('a frictionless interface carries zero axial stress in the continuous regime', () => {

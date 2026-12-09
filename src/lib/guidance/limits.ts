@@ -106,7 +106,7 @@ export const INPUT_LIMITS = {
   },
   frictionCoefficient: {
     label: 'Friction coefficient',
-    unit: 'psi/in',
+    unit: '',
     min: null,
     max: null,
     builtInMin: 0,

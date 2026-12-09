@@ -100,8 +100,10 @@ export const INPUT_GUIDANCE = {
   },
   frictionCoefficient: {
     meaning:
-      'Restraint the base exerts on the slab as it shrinks and slides. Higher friction means ' +
-      'more tensile stress from a uniform temperature drop.',
+      'Coefficient of friction between the slab and the base (dimensionless): the restraint ' +
+      'the base exerts on the slab as it shrinks and slides. Higher friction means more tensile ' +
+      'stress from a uniform temperature drop. The tool converts it to a restraint stiffness ' +
+      'from the slab weight, with friction fully mobilized at 0.02 in of slip.',
     source:
       'Not normally measured on a project. The tool assumes an unbound granular base, so leave ' +
       'the default.',

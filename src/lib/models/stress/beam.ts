@@ -1,7 +1,8 @@
 /**
  * Beam-on-elastic-foundation analysis for a concrete slab panel.
  *
- * Converted from VBA Sub beamEL() and Sub horizontal1() in BeamModule.
+ * Originally converted from VBA Sub beamEL() and Sub horizontal1() in
+ * BeamModule; the end-rotation solution was re-derived for calculation v3.0.0.
  *
  * Coordinate system:
  *   - x = 0 at slab center, x = L = jointSpacing/2 at the joint
@@ -23,60 +24,43 @@ export function radiusOfRelativeStiffness(
 }
 
 // ---------------------------------------------------------------------------
-// Winkler-foundation beam rotation at the joint (Sub beamEL)
+// Winkler-foundation beam rotation at the joint
 // ---------------------------------------------------------------------------
 
 /**
- * Compute the non-dimensional rotation θ̄ at the joint edge (x = L/2 = A·ℓ)
- * for a Winkler-beam slab loaded by a temperature gradient moment.
+ * Non-dimensional free rotation θ̄ at the panel end (ξ = A = L/2ℓ) of a
+ * free-ended Winkler-foundation strip curled by a thermal moment.
  *
- * Based on the exact closed-form solution of the 4th-order ODE:
- *   d⁴w/dξ⁴ + w = q̄
- * with symmetry (even) boundary conditions at ξ = 0 and free-end conditions
- * at ξ = A.
+ * Governing equation (ξ = x/ℓ, ℓ = (D/k)^¼):   d⁴w/dξ⁴ + w = 0
+ * with symmetry at ξ = 0 and, at the free end ξ = A, zero shear and the
+ * moment condition  w″(A) = m̄  (m̄ = M_T/(k·ℓ²), the non-dimensional thermal
+ * moment). The even solutions are cosh(cξ)cos(cξ) and sinh(cξ)sin(cξ) with
+ * c = 1/√2; solving the two end conditions gives the closed form
  *
- * Note (explanation §7.3 / §30.6): this +w (not +4w) form is the one consistent
- * with the radius ℓ = (D/k)^¼ used by radiusOfRelativeStiffness and with the
- * A/√2 trigonometric/exponential arguments below — the roots of r⁴ = −1 are
- * (±1 ± i)/√2. An earlier comment cited +4w, which would instead require a
- * different characteristic length; the implementation here is the +w convention.
+ *   θ̄ = √2 · [cosh 2x − cos 2x] / [sinh 2x + sin 2x] · m̄,    x = A/√2
+ *
+ * Limits: θ̄ → A·m̄ for a short panel (free curvature × half-length) and
+ * θ̄ → √2·m̄ for a long one (the semi-infinite beam under an end moment). The
+ * same solution gives the Bradbury mid-panel factor returned by
+ * {@link edgeBendingFactor}.
+ *
+ * (Calculation v3.0.0 replaced an earlier expression that grew without bound
+ * with panel length instead of saturating at √2.)
+ *
+ * The sign follows m̄, so M_T/θ is a positive rotational stiffness.
  *
  * @param spaceND    Non-dimensional joint spacing L/ℓ
  * @param momTempND  Non-dimensional temperature moment M_T / (ℓ² · k)
- * @returns          Non-dimensional rotation at joint, scaled by momTempND
- *
- * VBA: Sub beamEL()
+ * @returns          Non-dimensional end rotation (multiply by 1/ℓ for radians)
  */
 export function computeBeamRotation(spaceND: number, momTempND: number): number {
-  const A = spaceND / 2;                          // non-dim half-length
-  const S2 = Math.SQRT2;
-
-  const cosA  = Math.cos(A / S2);
-  const sinA  = Math.sin(A / S2);
-  const tanA  = Math.tan(A / S2);
-  const eA    = Math.exp(A / S2);                 // e^{A/√2}
-  const eSqA  = Math.exp(S2 * A);                // e^{√2·A}
-  const e2SqA = Math.exp(2 * S2 * A);            // e^{2√2·A}
-
-  // Integration constants c1 and c3 for the cosine-mode and sine-mode
-  const num1   = eA * (-cosA + e2SqA * cosA - sinA - e2SqA * sinA);
-  const denom1 = -cosA * cosA + e2SqA * cosA * cosA
-                 + 4 * eSqA * cosA * sinA
-                 - sinA * sinA + e2SqA * sinA * sinA;
-  const c1 = num1 / denom1;
-
-  const num2   = eA * (-1 + e2SqA + tanA + 2 * eSqA * tanA + e2SqA * tanA) / cosA;
-  const denom2 = (1 + eSqA) * (-1 + e2SqA + 4 * eSqA * tanA - tanA * tanA + e2SqA * tanA * tanA);
-  const c3 = -num2 / denom2;
-
-  // Slope (dw/dξ) at ξ = A (joint edge)
-  // Derived by differentiating the general solution w(ξ) at ξ = A
-  const q1 = -(cosA / (S2 * eA)) + (eA * cosA) / S2
-              - sinA / (S2 * eA) - (eA * sinA) / S2;
-  const q3 =   cosA / (S2 * eA) - (eA * cosA) / S2
-              - sinA / (S2 * eA) - (eA * sinA) / S2;
-
-  return (q1 * c1 + q3 * c3) * momTempND;
+  const x = spaceND / 2 / Math.SQRT2;
+  // cosh/sinh overflow long before the ratio stops being 1 to machine precision.
+  if (x > 18) return Math.SQRT2 * momTempND;
+  if (x < 1e-6) return (spaceND / 2) * momTempND;
+  const ratio =
+    (Math.cosh(2 * x) - Math.cos(2 * x)) / (Math.sinh(2 * x) + Math.sin(2 * x));
+  return Math.SQRT2 * ratio * momTempND;
 }
 
 // ---------------------------------------------------------------------------
@@ -122,6 +106,31 @@ export function computeHorizontalFriction(
   return { uc, stressC };
 }
 
+/**
+ * Load-independent form of {@link computeHorizontalFriction}: what base friction
+ * does to a panel of length L0 with free ends, per unit free strain.
+ *
+ *   endDisplacementPerStrain = u(L)/ε₀ = tanh(βL)/β   (in; → L as kh → 0)
+ *   restraintFraction        = 1 − 1/cosh(βL)         (share of the fully
+ *                              restrained axial stress that friction alone
+ *                              builds up at mid-panel; 0 = free, → 1 = long)
+ */
+export function frictionRestraint(
+  kh: number,
+  El: number,
+  h: number,
+  L0: number,
+): { endDisplacementPerStrain: number; restraintFraction: number } {
+  const L = L0 / 2;
+  const beta = Math.sqrt(kh / (h * El));
+  const z = beta * L;
+  if (!(z >= 1e-8)) return { endDisplacementPerStrain: L, restraintFraction: 0 };
+  return {
+    endDisplacementPerStrain: Math.tanh(z) / beta,
+    restraintFraction: 1 - 1 / Math.cosh(z),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Non-dimensional edge-bending stress factor (VBA inline in BeamPrep)
 // ---------------------------------------------------------------------------
@@ -134,8 +143,9 @@ export function computeHorizontalFriction(
  *
  * where s = spaceND (L/ℓ).
  *
- * This factor is applied to the fully-constrained thermal bending stress to
- * account for finite slab length and free-end boundary conditions.
+ * This is Bradbury's finite-length factor C: the mid-panel curling stress of a
+ * panel with free ends is C × the fully-restrained value (C → 0 for a short
+ * panel, → 1 for a long one, with a small overshoot near L/ℓ ≈ 8.5).
  */
 export function edgeBendingFactor(spaceND: number): number {
   const sl = spaceND / Math.sqrt(8);    // = (L/ℓ) / (2√2) = A/√2

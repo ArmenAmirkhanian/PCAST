@@ -94,6 +94,12 @@ export interface HourlyResult {
    * compressive-strength config is supplied; undefined otherwise).
    */
   compressiveStrength?: number;
+  /**
+   * Fracture toughness K_IC in MPa·√m from the w/cm–age relation (computeKIC).
+   * Populated from set time onward when positive; the stress analysis uses it
+   * to decide when the saw-cut joint cracks through.
+   */
+  kic?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -491,6 +497,9 @@ export function runModel(inputs: ProjectInputs, maxHours = 72): HourlyResult[] {
     // otherwise KIC-based. Both are zero until the concrete reaches set time.
     let strength = 0;
     let compressiveStrength: number | undefined;
+    // Fracture toughness is reported whichever strength route is used.
+    const kicRaw = h >= setTimeHours ? computeKIC(inputs.wcm, h) : 0;
+    const kicValue = Number.isFinite(kicRaw) && kicRaw > 0 ? kicRaw : undefined;
     if (h >= setTimeHours) {
       if (comp) {
         const s = compressiveAt(alpha)!;
@@ -513,6 +522,7 @@ export function runModel(inputs: ProjectInputs, maxHours = 72): HourlyResult[] {
       elasticModulus: 0, // requires ModulusEstimate sheet not present
       strength,
       ...(comp ? { compressiveStrength: compressiveStrength ?? 0 } : {}),
+      ...(kicValue !== undefined ? { kic: kicValue } : {}),
     });
   }
 

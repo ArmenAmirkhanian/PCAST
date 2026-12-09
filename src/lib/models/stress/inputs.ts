@@ -37,6 +37,13 @@
  * see CALC_CHANGELOG.)
  *
  * The set time (startHour) is the loading age at which the creep clock starts.
+ *
+ * Other conversions
+ * -----------------
+ *   • Fracture toughness K_IC(t): the maturity model's per-hour `kic`
+ *     (MPa·√m) → psi·√in, the capacity for the joint-activation check.
+ *   • Slab–base friction: the user's coefficient μ → restraint stiffness k_h
+ *     (psi/in); see friction.ts.
  */
 
 import type {
@@ -44,6 +51,10 @@ import type {
   CreepModelParams,
   HourlyInput,
 } from './types';
+import { frictionStiffnessFromCoefficient } from './friction';
+
+/** Fracture toughness: MPa·√m → psi·√in (145.0377 psi/MPa × √(39.37008 in/m)). */
+export const MPA_SQRT_M_TO_PSI_SQRT_IN = 145.0377 * Math.sqrt(39.37008);
 
 /** A maturity row — only the fields the builder needs. */
 export interface MaturityRowLike {
@@ -55,6 +66,12 @@ export interface MaturityRowLike {
    * with verdict 'noStrengthData'.
    */
   strength?: number;
+  /**
+   * Fracture toughness K_IC at this hour (MPa·√m), as the maturity model
+   * reports it. Optional: when absent the joint-activation check is skipped and
+   * the saw-cut ligament is modeled as intact for the whole window.
+   */
+  kic?: number;
 }
 
 /** A thermal-profile row — results[i] is the profile i hours after placement. */
@@ -78,7 +95,11 @@ export interface BuildStressInputArgs {
     coteF: number;
     /** Modulus of subgrade reaction (psi/in) */
     kValue: number;
-    /** Horizontal slab-base restraint coefficient (psi/in) */
+    /**
+     * Slab–base friction coefficient μ (dimensionless; 1.5 for an unstabilized
+     * granular subbase). Converted to the model's restraint stiffness k_h
+     * (psi/in) by `frictionStiffnessFromCoefficient`.
+     */
     frictionCoefficient: number;
   };
   /** Fully-hydrated / 28-day elastic modulus (psi). */
@@ -252,9 +273,13 @@ export function buildStressInput(args: BuildStressInputArgs): BuildStressInputRe
   // --- Degree-of-hydration + tensile-strength lookup by absolute hour ------
   const alphaByHour = new Map<number, number>();
   const strengthByHour = new Map<number, number>();
+  const toughnessByHour = new Map<number, number>();
   for (const r of args.maturity) {
     const hour = Math.round(r.hour);
     alphaByHour.set(hour, r.degreeOfHydration);
+    if (typeof r.kic === 'number' && Number.isFinite(r.kic) && r.kic > 0) {
+      toughnessByHour.set(hour, r.kic * MPA_SQRT_M_TO_PSI_SQRT_IN);
+    }
     if (typeof r.strength === 'number' && Number.isFinite(r.strength) && r.strength > 0) {
       strengthByHour.set(hour, r.strength);
     }
@@ -264,6 +289,7 @@ export function buildStressInput(args: BuildStressInputArgs): BuildStressInputRe
   const hourlyInputs: HourlyInput[] = [];
   let clampedModulusHours = 0;
   let strengthHours = 0;
+  let toughnessHours = 0;
 
   for (let hour = startHour; hour <= endHour; hour++) {
     const thermalRow = args.thermal[hour];
@@ -289,6 +315,8 @@ export function buildStressInput(args: BuildStressInputArgs): BuildStressInputRe
 
     const tensileStrength = strengthByHour.get(hour) ?? 0;
     if (tensileStrength > 0) strengthHours++;
+    const fractureToughness = toughnessByHour.get(hour) ?? 0;
+    if (fractureToughness > 0) toughnessHours++;
 
     hourlyInputs.push({
       hour,
@@ -296,6 +324,7 @@ export function buildStressInput(args: BuildStressInputArgs): BuildStressInputRe
       uniformTempChange:  (meanC - refMeanC) * C_TO_F_DELTA,
       gradientTempChange: (gradC - refGradC) * C_TO_F_DELTA,
       tensileStrength,
+      ...(fractureToughness > 0 ? { fractureToughness } : {}),
     });
   }
 
@@ -322,6 +351,26 @@ export function buildStressInput(args: BuildStressInputArgs): BuildStressInputRe
     );
   }
 
+  // --- Joint activation capacity ---------------------------------------------
+  if (effectiveSawcut !== undefined && toughnessHours === 0) {
+    notes.push(
+      'No fracture-toughness (K_IC) data in the analysis window — the model cannot tell when ' +
+        'the saw-cut joint cracks through, so the joint is modeled as an intact notch after the ' +
+        'saw-cut. Re-run the concrete-maturity model (Materials tab) to provide K_IC.',
+    );
+  }
+
+  // --- Slab–base friction: coefficient μ → restraint stiffness k_h ----------
+  const frictionStiffness = frictionStiffnessFromCoefficient(
+    slab.frictionCoefficient,
+    slab.thicknessIn,
+  );
+  notes.push(
+    `Slab–base friction coefficient μ = ${slab.frictionCoefficient} converted to a restraint ` +
+      `stiffness k_h = ${frictionStiffness.toFixed(1)} psi/in (slab self-weight, friction fully ` +
+      'mobilized at 0.02 in of slip).',
+  );
+
   const input: StressModelInput = {
     startHour,
     endHour,
@@ -331,7 +380,7 @@ export function buildStressInput(args: BuildStressInputArgs): BuildStressInputRe
       cote:                slab.coteF,
       kValue:              slab.kValue,
       jointSpacingFt:      slab.jointSpacingFt,
-      frictionCoefficient: slab.frictionCoefficient,
+      frictionCoefficient: frictionStiffness,
     },
     hourlyInputs,
     ...(effectiveSawcut !== undefined ? { sawcutNormalized: effectiveSawcut } : {}),
