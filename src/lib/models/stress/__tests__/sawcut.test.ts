@@ -40,9 +40,9 @@ function model(strength: number | undefined, sawCutHour?: number): StressModelIn
   };
 }
 
-// Same fixture as cracking.test.ts: 330 psi cracks the continuous slab
+// Same fixture as cracking.test.ts: 380 psi cracks the continuous slab
 // mid-window, 200 psi at the first hour, 5000 psi never.
-const CRACKS_MIDWAY = 330;
+const CRACKS_MIDWAY = 380;
 const CRACKS_EARLY = 200;
 const NEVER_CRACKS = 5000;
 

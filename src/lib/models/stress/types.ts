@@ -23,7 +23,12 @@ export interface SlabProperties {
   kValue: number;
   /** Joint spacing (ft) – converted to inches internally */
   jointSpacingFt: number;
-  /** Horizontal friction coefficient between slab and base (psi/in) */
+  /**
+   * Horizontal slab–base restraint STIFFNESS k_h (psi/in): shear stress per
+   * unit slip. Despite the historical field name this is not the dimensionless
+   * friction coefficient μ the user enters — `buildStressInput` converts μ to
+   * k_h (see friction.ts) before the model runs.
+   */
   frictionCoefficient: number;
 }
 
@@ -128,6 +133,16 @@ export interface HourlyInput {
    * check is skipped there.
    */
   tensileStrength?: number;
+  /**
+   * Fracture toughness K_IC at this hour (psi·√in) from the maturity model —
+   * the capacity the creep-adjusted Mode-I stress intensity at the saw-cut tip
+   * is checked against. When K_I reaches it after the saw-cut, the joint cracks
+   * through and becomes a free (working) joint (`SlabRegime` = 'activated').
+   *
+   * Omitted or ≤ 0 ⇒ the joint-activation check is skipped at that hour and the
+   * saw-cut ligament stays intact.
+   */
+  fractureToughness?: number;
 }
 
 /** Full input bundle for the stress & creep runner */
@@ -192,8 +207,15 @@ export interface StressModelInput {
  *  • 'continuous' – no transverse discontinuity yet (before the saw-cut and
  *                   before any natural crack). Modeled as an infinite slab:
  *                   thermal actions at their fully-restrained maxima, KI = 0.
- *  • 'jointed'    – the saw-cut joint exists: finite panel with a free edge and
- *                   the sawcut joint's compliance redistributing the actions.
+ *  • 'jointed'    – the saw-cut has been made but the ligament below it is
+ *                   intact: a finite panel whose ends are springs with the
+ *                   notch's fracture-mechanics compliance. A notch of ordinary
+ *                   depth is nearly rigid, so this regime relieves little until
+ *                   the joint activates.
+ *  • 'activated'  – the crack has run from the saw-cut through the ligament
+ *                   (K_I reached K_IC): the joint is a free edge, axial
+ *                   restraint drops to base friction over the panel, curling to
+ *                   the Bradbury free-edge value, and K_I = 0. Permanent.
  *  • 'cracked'    – a natural (uncontrolled) full-depth crack has formed because
  *                   the tensile demand reached the tensile strength while the
  *                   slab was still continuous. The crack is a free edge with no
@@ -203,7 +225,7 @@ export interface StressModelInput {
  *                   cracked for the rest of the window — a later saw-cut cannot
  *                   undo it.
  */
-export type SlabRegime = 'continuous' | 'jointed' | 'cracked';
+export type SlabRegime = 'continuous' | 'jointed' | 'activated' | 'cracked';
 
 /** Elastic (time-independent) stress results for one hour */
 export interface HourlyStressResult {
@@ -211,24 +233,35 @@ export interface HourlyStressResult {
   elasticModulus: number;
   /** Radius of relative stiffness, ℓ (in) */
   radiusOfRelativeStiffness: number;
-  /** Thermal normal force per unit width (lb/in) */
+  /**
+   * Fully restraining thermal normal force for this hour's load increment, per
+   * unit width (lb/in). Positive = compression (warming).
+   */
   normalForce: number;
-  /** Thermal bending moment per unit width (lb·in/in) */
+  /**
+   * Fully restraining thermal moment for this hour's load increment, per unit
+   * width (lb·in/in). Positive = tension at the top fibre (top cooler).
+   */
   temperatureMoment: number;
-  /** Joint normal force per unit width (lb/in) */
+  /** Joint normal force for this hour's increment (lb/in), same sign as normalForce */
   jointNormalForce: number;
-  /** Joint moment divided by slab thickness (lb/in) */
+  /** Joint moment for this hour's increment divided by slab thickness (lb/in) */
   jointMomentPerH: number;
-  /** Mode-I stress intensity factor KI (psi·in^0.5) */
+  /**
+   * Mode-I stress intensity factor KI at the saw-cut tip (psi·in^0.5) for this
+   * hour's increment, including `releaseKI`. Positive = opening.
+   */
   stressIntensityKI: number;
   /**
-   * Signed edge bending stress (psi). Positive per the model's sign
-   * convention (tension positive). Previously this was `Math.abs`-wrapped;
-   * the signed value is retained so the creep transform sees a true,
-   * sign-reversing history (see explanation §21.4).
+   * Bending stress at the TOP fibre at mid-panel (psi, tension +), including
+   * `releaseBendingStress`. The bottom fibre carries the opposite sign. A
+   * positive gradient (top warmer) gives a negative value: top compression.
    */
   bendingStress: number;
-  /** Normal (axial) stress at slab mid-plane (psi), signed (tension +) */
+  /**
+   * Normal (axial) stress at slab mid-plane (psi, tension +), including
+   * `releaseNormalStress`.
+   */
   normalStress: number;
   /** Total stress = normal + signed bending (psi) — equals stressTop */
   totalStress: number;
@@ -244,9 +277,25 @@ export interface HourlyStressResult {
   pseudoUniformTemp: number;
   /** Pseudo-gradient temperature ΔT_g* used this hour (°F) — post B⁻¹ */
   pseudoGradientTemp: number;
-  /** Raw edge bending factor sfRaw = edgeBendingFactor(spaceND) */
+  /** Bradbury finite-length factor C = edgeBendingFactor(L/ℓ) for a free-ended panel */
   edgeBendingFactor: number;
-  /** False if the 2×2 joint compatibility system was singular this hour */
+  /**
+   * Share of the fully restrained axial stress this hour's regime develops at
+   * mid-panel (1 = continuous slab with friction; ≈ 0 = short free-ended panel).
+   */
+  axialRestraint: number;
+  /** Same for curling (1 = continuous; Bradbury C = free-ended panel). */
+  bendingRestraint: number;
+  /**
+   * Stress redistributed at this hour because the restraint regime changed
+   * (saw-cut, natural crack or joint activation): the part of `normalStress` /
+   * `bendingStress` / `stressIntensityKI` that carries the previously
+   * accumulated stress across to the new structure. Zero in every other hour.
+   */
+  releaseNormalStress: number;
+  releaseBendingStress: number;
+  releaseKI: number;
+  /** Always true; retained for consumers of earlier versions. */
   solverOk: boolean;
   /** Restraint regime this row was solved in (see `SlabRegime`) */
   regime: SlabRegime;
@@ -275,6 +324,14 @@ export interface CreepStressResult {
    * that triggered the crack is `CrackingAssessment.crackDemand`.
    */
   demandCapacityRatio: number;
+  /** Fracture toughness K_IC used at this hour (psi·√in); 0 when none was supplied */
+  fractureToughness: number;
+  /**
+   * creepKI / fractureToughness (0 when no toughness was supplied). Reaching 1
+   * while the saw-cut ligament is intact activates the joint; at that hour the
+   * value shown is the post-activation one (0).
+   */
+  toughnessRatio: number;
   /** True from the natural-crack hour onward (the slab carries a crack) */
   cracked: boolean;
 }
@@ -310,6 +367,16 @@ export interface CrackingAssessment {
   crackDemand?: number;
   /** Tensile strength at the crack hour (psi) */
   crackStrength?: number;
+  /**
+   * Hour at which the saw-cut joint cracks through (creep-adjusted K_I reached
+   * K_IC) and starts working as a free joint; undefined = the ligament is still
+   * intact at the end of the window, or no K_IC / notch was supplied.
+   */
+  jointActivationHour?: number;
+  /** Creep-adjusted K_I that activated the joint (psi·√in) */
+  activationKI?: number;
+  /** Fracture toughness K_IC at the activation hour (psi·√in) */
+  activationToughness?: number;
   /** Peak demand/capacity ratio reached while the slab was continuous (pre-cut) */
   preCutPeakRatio?: number;
   /** Hour of `preCutPeakRatio` */

@@ -293,7 +293,10 @@
         // Cracking capacity: lets the model break the slab (natural crack) once
         // the demand reaches the strength instead of carrying an ever-growing
         // infinite-slab stress to the saw-cut hour.
-        strength: r.strength
+        strength: r.strength,
+        // Fracture toughness: lets the model decide when the saw-cut joint cracks
+        // through and starts working as a free joint.
+        kic: r.kic
       })),
       thermal: ($thermalGradientResults?.results ?? []).map((r) => ({ temps: r.temps })),
       creep: {
@@ -448,6 +451,9 @@
       );
     if (typeof latest === 'number' && $sawCutWindow?.status === 'window')
       mark(latest, '#d97706', `latest safe cut (+${latest} h)`, 0.86);
+    const activation = $stressResults?.cracking?.jointActivationHour;
+    if (typeof activation === 'number')
+      mark(activation, '#059669', `joint cracks through (+${activation} h)`, 0.78);
     return { shapes, annotations };
   }
 
@@ -659,7 +665,18 @@
             name: 'Creep Kᵢ',
             mode: 'lines',
             line: { color: '#7c3aed', width: 2 }
-          } as Data
+          } as Data,
+          ...(creep.some((r) => r.fractureToughness > 0)
+            ? [
+                {
+                  x: hours,
+                  y: creep.map((r) => (r.fractureToughness > 0 ? toKI(r.fractureToughness) : null)),
+                  name: 'Fracture toughness K_IC',
+                  mode: 'lines',
+                  line: { color: '#059669', dash: 'dash', width: 1.5 }
+                } as Data
+              ]
+            : [])
         ],
         {
           ...baseLayout,
@@ -721,7 +738,8 @@
         c.tensileStrength > 0 ? c.demandCapacityRatio.toFixed(3) : '',
         r.regime,
         toKI(r.stressIntensityKI).toFixed(4),
-        toKI(c.creepKI).toFixed(4)
+        toKI(c.creepKI).toFixed(4),
+        c.fractureToughness > 0 ? toKI(c.fractureToughness).toFixed(4) : ''
       ].join(',');
     });
     const header = [
@@ -738,7 +756,8 @@
       'demandCapacityRatio',
       'regime',
       `elasticKI_${kiUnit}`,
-      `creepKI_${kiUnit}`
+      `creepKI_${kiUnit}`,
+      `fractureToughnessKIC_${kiUnit}`
     ].join(',');
     const blob = new Blob([header + '\n' + rows.join('\n')], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -775,7 +794,8 @@
   // Regime label for the hourly table.
   const regimeLabel: Record<string, string> = {
     continuous: 'continuous',
-    jointed: 'jointed',
+    jointed: 'saw-cut, intact',
+    activated: 'joint working',
     cracked: 'CRACKED'
   };
 </script>
@@ -996,7 +1016,7 @@
           <span class="text-xs text-gray-500">Default {DEFAULT_STRESS_PARAMS.poissonRatio}</span>
         </label>
         <label class="flex flex-col gap-1 text-sm">
-          <span class="font-medium">Friction k<sub>h</sub> (psi/in)<FieldHelp key="frictionCoefficient" note={describeRange('frictionCoefficient')} /></span>
+          <span class="font-medium">Friction coefficient μ<FieldHelp key="frictionCoefficient" note={describeRange('frictionCoefficient')} /></span>
           <input type="number" step="0.1" class="rounded-lg border p-2"
             class:border-red-500={!!paramErrors.frictionCoefficient}
             value={$stressParams.frictionCoefficient}
@@ -1004,7 +1024,8 @@
           {#if paramErrors.frictionCoefficient}<span class="text-xs text-red-700">{paramErrors.frictionCoefficient}</span>{/if}
           <span class="text-xs text-gray-500">
             Default {DEFAULT_STRESS_PARAMS.frictionCoefficient} (unstabilized granular subbase). The tool
-            assumes an unbound granular base.
+            assumes an unbound granular base and converts μ to a restraint stiffness from the slab
+            weight.
           </span>
         </label>
         <label class="flex flex-col gap-1 text-sm">
@@ -1410,6 +1431,22 @@
           </p>
         </div>
       {/if}
+      {#if cracking.jointActivationHour !== undefined}
+        <div class="rounded border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+          The saw-cut joint cracks through at {when(cracking.jointActivationHour)}: the
+          creep-adjusted K<sub>ᵢ</sub> at the saw-cut tip reaches the fracture toughness
+          ({fmt(toKI(cracking.activationKI ?? 0), 3)} vs
+          {fmt(toKI(cracking.activationToughness ?? 0), 3)} {kiUnit}). From that hour the joint works
+          as a free joint and the stress built up in the slab is released.
+        </div>
+      {:else if cracking.sawCutHour !== undefined && cracking.naturalCrackHour === undefined && $stressResults?.hourlyResults.some((r) => r.regime === 'jointed')}
+        <div class="rounded border border-gray-200 bg-gray-50 p-3 text-xs text-gray-700">
+          The saw-cut joint does not crack through within the analysis window: K<sub>ᵢ</sub> at the
+          saw-cut tip stays below the fracture toughness (or no toughness was available), so the
+          ligament under the cut is still intact and the slab remains almost fully restrained after
+          the cut.
+        </div>
+      {/if}
       {#if cracking.exceedanceHoursAfterRelief.length}
         <div class="rounded border border-orange-200 bg-orange-50 p-3 text-xs text-orange-900">
           Demand still reaches the tensile strength at
@@ -1521,12 +1558,18 @@
             which is what drives a crack down from the cut so that it forms at the joint.
           </li>
           <li>
-            It is zero before the cut is made, with no saw-cut depth entered, and after a natural
-            crack (the crack has already run through the section).
+            It is zero before the cut is made, with no saw-cut depth entered, and once a crack has
+            run through the section (a natural crack, or the joint itself cracking through). At the
+            saw-cut hour it jumps, because the notch takes up the stress already in the slab.
           </li>
           <li>
-            Read it as a relative indicator of when the joint is loaded hardest. The saw-cut verdict
-            above is based on stress versus strength, not on this chart.
+            Positive values open the saw-cut (cooling, or a top surface cooler than the bottom);
+            negative values close it.
+          </li>
+          <li>
+            When K<sub>ᵢ</sub> reaches the fracture toughness K<sub>IC</sub> (dashed line) the joint
+            cracks through and starts working as a free joint. The saw-cut timing verdict above is
+            still based on stress versus strength before the cut.
           </li>
         </ul>
       </details>
@@ -1612,9 +1655,11 @@
         ΔT* values are the pseudo-temperatures (post B⁻¹ transformation) actually applied to
         the elastic analysis, not the raw thermal differences. σ/f<sub>t</sub> is the creep-adjusted
         demand over the maturity-based tensile strength; the regime column shows whether the slab was
-        continuous (infinite), jointed by the saw-cut, or broken by a natural crack. At the crack
-        hour the tabulated stress is the relieved post-crack value — the demand that broke the slab
-        is quoted in the verdict above.
+        continuous (infinite), saw-cut with the ligament under the cut still intact, working as a
+        free joint after the saw-cut cracked through, or broken by a natural crack. σ elastic is the
+        hour's own stress increment; at the hour the regime changes it also contains the stress
+        released by the cut or crack. At the crack hour the tabulated stress is the relieved
+        post-crack value — the demand that broke the slab is quoted in the verdict above.
       </p>
     </div>
   {/if}

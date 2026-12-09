@@ -1,41 +1,59 @@
 /**
  * Main runner for the stress & creep analysis.
  *
- * Loosely converted from VBA Sub main() → createCreep → creepTransform →
- * transformTemp → BeamPrep → creepResults in CreepModule + BeamModule; see
- * creep.ts for the corrected derivation of the pseudo-load transform.
- *
  * Workflow:
  *   1. Build the creep compliance matrix J and the pseudo-load operator B⁻¹
- *   2. Apply B⁻¹ to temperature load histories → pseudo-temperature histories
- *   3. March hour by hour: elastic beam-on-foundation analysis for the hour's
- *      restraint regime, then row i of B (a running sum) → the creep-adjusted
- *      stress at that hour, then the cracking check — which switches the slab
- *      from continuous (infinite) to cracked (finite) the moment the demand
- *      reaches the strength
- *   4. Assemble the cracking / saw-cut-timing assessment
+ *      (creep.ts)
+ *   2. Apply B⁻¹ to the temperature load histories → pseudo-temperature
+ *      histories. Each pseudo-temperature is the load whose *elastic* response
+ *      at that hour's own modulus is the hour's stress increment.
+ *   3. March hour by hour. For each hour: the fully-restrained stress
+ *      increments, scaled by the restraint fractions of the hour's regime
+ *      (continuous / jointed / cracked / activated), are added to the running
+ *      totals — the creep-adjusted stresses. The totals are then checked:
+ *        • continuous slab: tensile demand ≥ tensile strength → natural crack
+ *        • saw-cut joint:   K_I ≥ K_IC → the joint cracks through (activates)
+ *      Either event, like the saw-cut itself, changes the restraint regime.
+ *   4. Assemble the cracking / saw-cut-timing assessment.
  *
- * Step 3 can be marched hour by hour because B is lower triangular: the
- * creep-adjusted stress at hour i depends only on elastic stresses at hours
- * ≤ i. A regime switch triggered at hour i therefore cannot invalidate rows
- * already emitted, and the whole-history `lowerTriMatVec` of the previous
- * fixed-regime implementation is reproduced exactly when no crack occurs.
+ * Regime changes release stress
+ * -----------------------------
+ * The hourly entries are stress *increments*, so a regime change must do more
+ * than change how later increments are computed: the stress already built up
+ * under the old restraint has to be redistributed to what the new, more
+ * compliant structure can hold. At the hour a regime changes, a release
+ * increment (R_new/R_old − 1)·σ_accumulated is added for the axial and the
+ * bending part separately, R being the regime's restraint fraction at that
+ * hour's modulus. For an elastic, non-aging slab this reproduces exactly the
+ * stress the new structure would carry under the whole load history; with
+ * creep it is an instantaneous elastic unloading, and the creep recovery that
+ * follows an unloading is neglected.
+ *
+ * Sign conventions
+ * ----------------
+ *   • stress: tension positive
+ *   • ΔT_c: positive = warming (compression when restrained)
+ *   • ΔT_g: top minus bottom; positive = top warmer → top fibre in compression,
+ *     bottom in tension, and the top saw-cut notch closing (K_I < 0)
+ *
+ * Poisson convention (interior, biaxial)
+ * --------------------------------------
+ * The slab is analysed as a plate strip whose transverse strain and curvature
+ * are restrained: stiffnesses use E′ = E/(1−ν²) and the free thermal strain and
+ * curvature are (1+ν)·α·ΔT, so the fully restrained stresses are
+ * E·α·ΔT_c/(1−ν) (axial) and E·α·ΔT_g/[2(1−ν)] (curling) — Westergaard's
+ * interior values.
  */
 
-import {
-  buildCreepCompliance,
-  buildPseudoLoadOperator,
-  buildCumulativeSumOperator,
-  DEFAULT_CREEP_PARAMS,
-} from './creep';
+import { buildCreepCompliance, buildPseudoLoadOperator, DEFAULT_CREEP_PARAMS } from './creep';
 import {
   radiusOfRelativeStiffness,
   computeBeamRotation,
-  computeHorizontalFriction,
+  frictionRestraint,
   edgeBendingFactor,
 } from './beam';
 import { computeJointCoefficients } from './joint';
-import { matVec2, lowerTriMatVec, lowerTriRowDot } from './linalg';
+import { lowerTriMatVec } from './linalg';
 import type {
   StressModelInput,
   StressOutput,
@@ -94,10 +112,27 @@ export function runStressModel(input: StressModelInput): StressOutput {
 
   const slab = input.slab;
 
-  if (slab.thickness <= 0) throw new RangeError('slab.thickness must be positive');
-  if (slab.kValue <= 0)    throw new RangeError('slab.kValue must be positive');
-  if (slab.poissonRatio < 0 || slab.poissonRatio >= 0.5) {
+  // Written as !(x > 0) so that NaN is refused too, not just ≤ 0.
+  if (!(slab.thickness > 0)) throw new RangeError('slab.thickness must be positive');
+  if (!(slab.kValue > 0))    throw new RangeError('slab.kValue must be positive');
+  if (!(slab.poissonRatio >= 0 && slab.poissonRatio < 0.5)) {
     throw new RangeError('slab.poissonRatio must be in [0, 0.5)');
+  }
+  if (!(slab.jointSpacingFt > 0)) throw new RangeError('slab.jointSpacingFt must be positive');
+  if (!(slab.frictionCoefficient >= 0)) {
+    throw new RangeError('slab.frictionCoefficient must be ≥ 0');
+  }
+  if (!Number.isFinite(slab.cote)) throw new RangeError('slab.cote must be a finite number');
+  for (const r of hourlyInputs) {
+    if (
+      !Number.isFinite(r.elasticModulus) ||
+      !Number.isFinite(r.uniformTempChange) ||
+      !Number.isFinite(r.gradientTempChange)
+    ) {
+      throw new RangeError(
+        `hourlyInputs at ${r.hour} h after placement has a non-finite modulus or temperature change`,
+      );
+    }
   }
   const creepParams = { ...DEFAULT_CREEP_PARAMS, ...(input.creep ?? {}) };
 
@@ -143,7 +178,8 @@ export function runStressModel(input: StressModelInput): StressOutput {
   const modulusByIndex = hourlyInputs.map(h => h.elasticModulus);
   const J    = buildCreepCompliance(startHour, nt, creepParams, modulusByIndex);
   const Binv = buildPseudoLoadOperator(J, startHour, nt, creepParams, modulusByIndex);
-  const B    = buildCumulativeSumOperator(nt);
+  // The second operator of the method, B, is a running sum (see creep.ts); the
+  // march below carries it as running totals instead of a matrix product.
 
   // -------------------------------------------------------------------------
   // Step 2: Extract raw temperature histories and apply B⁻¹ (transformTemp)
@@ -165,187 +201,123 @@ export function runStressModel(input: StressModelInput): StressOutput {
     return typeof s === 'number' && Number.isFinite(s) && s > 0 ? s : 0;
   };
 
+  /** Fracture toughness K_IC at index i (psi·√in), 0 when none was supplied. */
+  const toughnessAt = (i: number): number => {
+    const s = hourlyInputs[i].fractureToughness;
+    return typeof s === 'number' && Number.isFinite(s) && s > 0 ? s : 0;
+  };
+
+  /** A notch exists for K_I to act on (a saw-cut depth or manual SIF coefficients). */
+  const hasNotch = axialSifCoeff > 0 || bendingSifCoeff > 0;
+
   // -------------------------------------------------------------------------
-  // Step 3a: Elastic beam analysis for one hour in a given restraint regime
-  // (BeamPrep). Pure with respect to the march below — it reads only the
-  // resolved slab constants and hour i's loads, so the same hour can be re-solved
-  // in a different regime when the cracking check fires.
+  // Step 3a: Elastic analysis of one hour in a given restraint regime.
+  // Pure with respect to the march below — it reads only the resolved slab
+  // constants and hour i's loads, so the same hour can be re-solved in a
+  // different regime when a check fires.
   // -------------------------------------------------------------------------
 
-  /** Solve hour i elastically; returns the row plus any diagnostics it raised. */
-  function solveHour(
-    i: number,
-    regime: SlabRegime,
-  ): { result: HourlyStressResult; hourWarnings: string[] } {
-    const hourWarnings: string[] = [];
+  interface HourSolve {
+    /** Elastic row for the hour's own load increment (no release folded in yet). */
+    result: HourlyStressResult;
+    /** False before set (E ≤ 0): nothing was solved, nothing accumulates. */
+    active: boolean;
+    /** Share of the joint-face axial force / moment the joint transmits (0–1). */
+    wt: number;
+    wr: number;
+  }
+
+  function solveHour(i: number, regime: SlabRegime): HourSolve {
     const row = hourlyInputs[i];
     const E   = row.elasticModulus;
 
     if (E <= 0) {
-      // Before concrete set – skip (store zeros for creep transform alignment)
+      // Before concrete set – skip (zeros keep the histories aligned)
       return {
         result: zeroResult(row.hour, E, regime, pseudoUniform[i], pseudoGradient[i]),
-        hourWarnings,
+        active: false,
+        wt: 0,
+        wr: 0,
       };
     }
 
-    const El    = E / (1 - nu * nu);                    // plane-stress modulus
-    const DTC2  = pseudoUniform[i];                     // uniform ΔT (pseudo)
-    const dt2   = pseudoGradient[i];                    // gradient ΔT (pseudo)
+    const El   = E / (1 - nu * nu);                     // plate (plane-strain) modulus E′
+    const DTC2 = pseudoUniform[i];                      // uniform ΔT (pseudo)
+    const dt2  = pseudoGradient[i];                     // gradient ΔT (pseudo), top − bottom
 
-    const ell    = radiusOfRelativeStiffness(E, h, nu, k);
+    const ell     = radiusOfRelativeStiffness(E, h, nu, k);
     const spaceND = spaceJT / ell;
 
-    const eps0        = cote * DTC2;
-    const normalForce = eps0 * h * E;
-    const momTemp     = (-E * h * h / (12 * (1 - nu))) * cote * dt2;
-    const momTempND   = momTemp / (ell * ell * k);
+    // Fully restrained thermal actions (interior/biaxial convention, tension +):
+    //   axial:   σ₀ = −E′·ε₀,  ε₀ = (1+ν)·α·ΔT_c      ⇒ −E·α·ΔT_c/(1−ν)
+    //   curling: σ₀ = −E·α·ΔT_g/[2(1−ν)] at the TOP fibre (top warmer ⇒ top
+    //            compression); the bottom fibre carries the opposite sign.
+    const eps0        = (1 + nu) * cote * DTC2;
+    const normalForce = El * h * eps0;                  // restraint force, compression +
+    const sigma0Axial = -El * eps0;
+    const sigma0Bend  = (-E * cote * dt2) / (2 * (1 - nu));
+    const momTemp     = (sigma0Bend * h * h) / 6;       // restraint moment, top-tension +
 
-    // Fully-restrained (infinite-slab) reference stresses, used both as inputs
-    // to the jointed solve and directly in the pre-cut continuous regime:
-    //   • axial:  σ = −E'·ε₀  (complete friction restraint; a frictionless
-    //     interface, kh = 0, carries no axial stress at any length)
-    //   • curling: Bradbury finite-length factor → 1 ⇒ σ = E·α·ΔT_g/2
-    const stressC0 = El * (-eps0);
-    const sfRaw    = edgeBendingFactor(spaceND);        // edge-bending diagnostic
+    const fric = frictionRestraint(kh, El, h, spaceJT); // free-ended panel on friction
+    const C    = edgeBendingFactor(spaceND);            // Bradbury factor, free-ended panel
 
-    let forceJ: number[];
-    let KI: number;
-    let stressB: number;
-    let stressC1: number;
-    let solverOk = true;
+    // Restraint fractions: the share of the fully restrained stress that the
+    // regime actually develops at mid-panel.
+    let wt = 0;       // joint axial-force transfer (0 = free face, 1 = rigid)
+    let wr = 0;       // joint moment transfer
+    let rAxial: number;
+    let rBend: number;
 
-    if (regime === 'jointed') {
-      // ---- Finite panel with transverse joint (free edge + sawcut joint) ----
-
-      // Rotation at joint from temperature gradient (beamEL)
-      const thetaND = computeBeamRotation(spaceND, momTempND);
-      const theta   = (thetaND / ell) * 2;               // both faces of joint
-
-      // Horizontal friction: joint opening and mid-slab stress (horizontal1)
-      const { uc: ucHalf, stressC } = computeHorizontalFriction(kh, El, h, spaceJT, eps0);
-      const uc = ucHalf * 2;                              // both faces of joint
-
-      // Plate effective stiffness matrix (force / displacement).
-      // Guard against 0/0 when thermal loading is zero (e.g. after B⁻¹
-      // transformation reduces a constant temperature history to a single
-      // impulse, leaving subsequent pseudo-temperatures at zero).
-      const plateK00 = Math.abs(uc) > 1e-30 ? normalForce / (uc / h) : 0;
-      const plateK11 = Math.abs(theta) > 1e-30 ? (momTemp / h) / theta : 0;
-      const jointPlate1: number[][] = [
-        [plateK00, 0],
-        [0, plateK11],
-      ];
-
-      // Joint compliance matrix: coefficients / E (E varies each hour).
-      // With sawcutNormalized, coefficients are geometry integrals; otherwise
-      // they are the manually supplied stiffness-over-E values.
-      const jointDataRaw: number[][] = [
-        [jointCoeffNormal / E, 0],
-        [0, jointCoeffRotational / E],
-      ];
-      // Invert to get joint stiffness (handle zero entries)
-      const jointData1 = safeInverse2x2(jointDataRaw);
-
-      // Combined stiffness = plate + joint
-      const jointPlateTot1: number[][] = [
-        [jointPlate1[0][0] + jointData1[0][0], jointPlate1[0][1] + jointData1[0][1]],
-        [jointPlate1[1][0] + jointData1[1][0], jointPlate1[1][1] + jointData1[1][1]],
-      ];
-
-      // Free thermal displacement vector
-      const resp0 = [uc / h, theta];
-
-      // Free thermal force = plate stiffness × free displacement
-      const force1 = matVec2(jointPlate1, resp0);
-
-      // Joint displacement from compatibility, solved per DOF.
-      // jointPlateTot1 is strictly diagonal (off-diagonals are hard-zeroed), so
-      // the two DOFs decouple. Solving each independently means a singular DOF
-      // (e.g. zero plate rotational stiffness when the pseudo-gradient is zero)
-      // yields a zero reaction in THAT DOF only — the correct physical limit —
-      // without discarding the well-posed reaction in the other DOF. A shared 2×2
-      // determinant would zero both when either diagonal vanished (explanation
-      // §19.5, §30.10).
-      const kTot0 = jointPlateTot1[0][0];
-      const kTot1 = jointPlateTot1[1][1];
-      const respJ = [0, 0];
-      if (Math.abs(kTot0) > 1e-30) {
-        respJ[0] = force1[0] / kTot0;
-      } else {
-        solverOk = false;
-        hourWarnings.push(
-          `${row.hour} h after placement: normal-DOF plate+joint stiffness is zero; normal joint reaction set to 0.`,
-        );
-      }
-      if (Math.abs(kTot1) > 1e-30) {
-        respJ[1] = force1[1] / kTot1;
-      } else {
-        solverOk = false;
-        hourWarnings.push(
-          `${row.hour} h after placement: rotational-DOF plate+joint stiffness is zero; rotational joint reaction set to 0.`,
-        );
-      }
-
-      // Joint reaction forces
-      forceJ = matVec2(jointData1, respJ);
-
-      // Stress intensity factor at joint (KI)
-      // VBA: -1/√h · (forceJ(1)·P2 + forceJ(2)·P1) where P1=fb, P2=ft
-      KI = -(1 / Math.sqrt(h)) *
-           (forceJ[0] * axialSifCoeff + forceJ[1] * bendingSifCoeff);
-
-      // Bending stress at slab edge (signed – preserves linearity through creep transform).
-      // Guard: if momTemp ≈ 0, forceJ[1] is also 0 but the ratio is 0/0 → NaN.
-      stressB = 0;
-      if (Math.abs(momTemp) > 1e-30) {
-        const sf1 = (sfRaw - 1) * forceJ[1] * h / momTemp;
-        stressB = (E * cote * dt2 / 2) * (1 + sf1);
-      }
-
-      // Normal (axial) stress
-      const wt = normalForce !== 0 ? forceJ[0] / normalForce : 0;
-      stressC1 = (1 - wt) * stressC + wt * stressC0;
-    } else if (regime === 'cracked') {
-      // ---- Finite panel broken by a natural full-depth crack ----------------
-      // The crack has already run through the whole section, so nothing is left
-      // to transfer force across it: it is the zero-stiffness (free-edge) limit
-      // of the jointed solve above, reached here in closed form.
-      //   • axial: with the restraint released at the crack face, the only
-      //     remaining restraint is base friction accumulated over the panel —
-      //     the finite-length σ(x=0) = E'·ε₀·(1/cosh βL − 1), far below the
-      //     fully-restrained −E'·ε₀ of the continuous slab. This is the relief
-      //     that a crack (or a saw-cut) buys.
-      //   • curling: with no joint moment (forceJ[1] = 0) the jointed blend
-      //     above reduces to the same fully-restrained value, so the bending
-      //     term is carried across unrelieved — the conservative choice, and
-      //     exact for the long panels where sfRaw → 1 anyway.
-      //   • KI = 0: there is no ligament left ahead of a crack tip, so the
-      //     sawcut SIF geometry no longer applies.
-      const { stressC } = computeHorizontalFriction(kh, El, h, spaceJT, eps0);
-      forceJ   = [0, 0];
-      KI       = 0;
-      stressB  = (E * cote * dt2) / 2;
-      stressC1 = stressC;
-    } else {
+    if (regime === 'continuous') {
       // ---- Continuous (infinite) slab: joint not yet cut, section intact ----
-      // No transverse joint and no free edge → no joint reactions and no crack
-      // tip, so KI = 0. The thermal actions are fully restrained: curling at the
-      // Bradbury C = 1 limit and axial at complete friction restraint (zero on a
-      // frictionless interface). These are the maxima the relieved jointed
-      // analysis later relaxes below — and the demand the cracking check tests,
-      // because this idealization only survives while the section is intact.
-      forceJ   = [0, 0];
-      KI       = 0;
-      stressB  = (E * cote * dt2) / 2;
-      stressC1 = kh > 0 ? stressC0 : 0;
+      // No free edge and no joint: curling at the Bradbury C = 1 limit and axial
+      // at complete friction restraint (the L → ∞ limit of the friction
+      // solution; a frictionless interface carries no axial stress at any
+      // length). These are the maxima the cracking check tests.
+      rAxial = kh > 0 ? 1 : 0;
+      rBend  = 1;
+    } else if (regime === 'jointed') {
+      // ---- Finite panel whose ends are saw-cut joints with an intact ligament
+      // The ligament is a spring in series with the panel. Per DOF (normalized
+      // opening u/h and rotation θ, both faces of the joint):
+      //   panel end stiffness  K_p = (fully restraining force) / (free movement)
+      //   joint stiffness      K_j = E / (compliance coefficient), 0 = free
+      //   transfer fraction    w   = K_j / (K_p + K_j)
+      // K_p is evaluated per unit load, so it is defined even in an hour whose
+      // pseudo-temperature happens to be zero.
+      const kPlateAxial = (El * h * h) / (2 * fric.endDisplacementPerStrain);
+      const kPlateRot   = (k * ell ** 3) / (2 * h * computeBeamRotation(spaceND, 1));
+      const kJointAxial = jointCoeffNormal > 1e-30 ? E / jointCoeffNormal : 0;
+      const kJointRot   = jointCoeffRotational > 1e-30 ? E / jointCoeffRotational : 0;
+      wt = kJointAxial / (kPlateAxial + kJointAxial);
+      wr = kJointRot / (kPlateRot + kJointRot);
+
+      // Mid-panel stress = free-ended panel + what the joint force/moment adds:
+      //   axial:   (1−wt)·[friction share] + wt
+      //   curling: C + (1−C)·wr    (free ends → Bradbury C; rigid joint → 1)
+      rAxial = (1 - wt) * fric.restraintFraction + wt;
+      rBend  = C + (1 - C) * wr;
+    } else {
+      // ---- Free-ended finite panel: 'cracked' (natural full-depth crack) or
+      // 'activated' (the saw-cut joint has cracked through). Nothing is left to
+      // transfer force across the discontinuity: axial restraint is whatever
+      // base friction accumulates over the panel, curling is the Bradbury
+      // free-edge value, and there is no crack tip left inside the section.
+      rAxial = fric.restraintFraction;
+      rBend  = C;
     }
 
-    // Signed extreme-fiber stresses (explanation §23.3).
-    // The creep transform is applied to each signed face history separately so
-    // that diurnal gradient reversals (which put tension on opposite faces) are
-    // not collapsed into a single magnitude.
-    const totalStress  = stressC1 + stressB;   // === stressTop
+    // "+ 0" turns a −0 product into +0 so that zero results read as plain 0.
+    const stressC1 = rAxial * sigma0Axial + 0;
+    const stressB  = rBend * sigma0Bend + 0;            // top-fibre bending stress
+
+    // Joint reactions and the Mode-I stress intensity at the saw-cut tip.
+    // K_I = √h·[σ_joint,axial·ft + σ_joint,bending·fb/6]: joint tension and
+    // top-fibre tension both open a notch cut from the top surface.
+    const forceJ = [wt * normalForce + 0, (wr * momTemp) / h + 0];
+    const KI = Math.sqrt(h) *
+      (wt * sigma0Axial * axialSifCoeff + (wr * sigma0Bend * bendingSifCoeff) / 6) + 0;
+
     const stressTop    = stressC1 + stressB;
     const stressBottom = stressC1 - stressB;
 
@@ -361,106 +333,160 @@ export function runStressModel(input: StressModelInput): StressOutput {
         stressIntensityKI:         KI,
         bendingStress:             stressB,
         normalStress:              stressC1,
-        totalStress,
+        totalStress:               stressTop,
         stressTop,
         stressBottom,
         maxTensileStress:          Math.max(stressTop, stressBottom),
         pseudoUniformTemp:         DTC2,
         pseudoGradientTemp:        dt2,
-        edgeBendingFactor:         sfRaw,
-        solverOk,
+        edgeBendingFactor:         C,
+        axialRestraint:            rAxial,
+        bendingRestraint:          rBend,
+        releaseNormalStress:       0,
+        releaseBendingStress:      0,
+        releaseKI:                 0,
+        solverOk:                  true,
         regime,
       },
-      hourWarnings,
+      active: true,
+      wt,
+      wr,
     };
   }
 
   // -------------------------------------------------------------------------
-  // Step 3b: March the hours, applying B row by row and checking for cracking
+  // Step 3b: March the hours — running totals (operator B), regime-change
+  // releases, and the cracking / joint-activation checks
   // -------------------------------------------------------------------------
 
   const hourlyResults: HourlyStressResult[] = [];
   const creepResults: CreepStressResult[]   = [];
 
-  // Elastic histories, filled as the march advances (index i = hour startHour+i).
-  const kiHistory     = new Array<number>(nt).fill(0);
-  const stressHistory = new Array<number>(nt).fill(0);
-  const topHistory    = new Array<number>(nt).fill(0);
-  const bottomHistory = new Array<number>(nt).fill(0);
+  // Creep-adjusted totals through the previous hour (B = running sum).
+  let accAxial = 0;          // mid-panel axial stress
+  let accBend  = 0;          // top-fibre bending stress
+  let accKI    = 0;
+  // Regime those totals were accumulated in (undefined until the first hour
+  // with a positive modulus). A different regime at hour i triggers a release.
+  let accRegime: SlabRegime | undefined;
 
-  /** Store hour i's elastic stresses, then apply row i of B to the history. */
-  function creepRowFor(
+  const ratio = (num: number, den: number): number =>
+    Math.abs(den) > 1e-12 ? num / den : 0;
+
+  /**
+   * Hour i in `regime`: the hour's own increment plus, when the regime differs
+   * from the one the totals were built in, the release increment that carries
+   * the accumulated stress across to the new structure. Does not commit.
+   */
+  function buildRow(
     i: number,
-    r: HourlyStressResult,
+    regime: SlabRegime,
     strength: number,
-    cracked: boolean,
-  ): CreepStressResult {
-    kiHistory[i]     = r.stressIntensityKI;
-    stressHistory[i] = r.totalStress;
-    topHistory[i]    = r.stressTop;
-    bottomHistory[i] = r.stressBottom;
+    toughness: number,
+  ): { result: HourlyStressResult; creep: CreepStressResult; active: boolean } {
+    const solved = solveHour(i, regime);
+    const r = solved.result;
 
-    const top    = lowerTriRowDot(B, topHistory, i);
-    const bottom = lowerTriRowDot(B, bottomHistory, i);
+    if (solved.active && accRegime !== undefined && accRegime !== regime) {
+      const old = solveHour(i, accRegime).result;
+      // Accumulated stress expressed as fully-restrained-equivalent, then
+      // re-scaled to what the new regime holds at this hour's stiffness.
+      const fullAxial = ratio(accAxial, old.axialRestraint);
+      const fullBend  = ratio(accBend, old.bendingRestraint);
+      // A zero old fraction means nothing was accumulated in that part (e.g. a
+      // frictionless continuous slab), so there is nothing to redistribute.
+      const relAxial = Math.abs(old.axialRestraint) > 1e-12
+        ? r.axialRestraint * fullAxial - accAxial : 0;
+      const relBend = Math.abs(old.bendingRestraint) > 1e-12
+        ? r.bendingRestraint * fullBend - accBend : 0;
+      // K_I the new regime's joint carries under the accumulated actions (zero
+      // unless the new regime has an intact ligament), less what is on the books.
+      const targetKI = Math.sqrt(h) *
+        (solved.wt * fullAxial * axialSifCoeff + (solved.wr * fullBend * bendingSifCoeff) / 6);
+      const relKI = targetKI - accKI;
+
+      r.releaseNormalStress  = relAxial;
+      r.releaseBendingStress = relBend;
+      r.releaseKI            = relKI;
+      r.normalStress        += relAxial;
+      r.bendingStress       += relBend;
+      r.stressIntensityKI   += relKI;
+      r.stressTop            = r.normalStress + r.bendingStress;
+      r.stressBottom         = r.normalStress - r.bendingStress;
+      r.totalStress          = r.stressTop;
+      r.maxTensileStress     = Math.max(r.stressTop, r.stressBottom);
+    }
+
+    const axial  = accAxial + r.normalStress;
+    const bend   = accBend + r.bendingStress;
+    const top    = axial + bend;
+    const bottom = axial - bend;
     const maxTensile = Math.max(top, bottom);
+    const creepKI = accKI + r.stressIntensityKI;
 
     return {
-      hour:                r.hour,
-      creepKI:             lowerTriRowDot(B, kiHistory, i),
-      creepTotalStress:    lowerTriRowDot(B, stressHistory, i),
-      creepStressTop:      top,
-      creepStressBottom:   bottom,
-      creepMaxTensile:     maxTensile,
-      tensileStrength:     strength,
-      demandCapacityRatio: strength > 0 ? maxTensile / strength : 0,
-      cracked,
+      result: r,
+      active: solved.active,
+      creep: {
+        hour:                r.hour,
+        creepKI,
+        creepTotalStress:    top,
+        creepStressTop:      top,
+        creepStressBottom:   bottom,
+        creepMaxTensile:     maxTensile,
+        tensileStrength:     strength,
+        demandCapacityRatio: strength > 0 ? maxTensile / strength : 0,
+        fractureToughness:   toughness,
+        toughnessRatio:      toughness > 0 ? creepKI / toughness : 0,
+        cracked:             regime === 'cracked',
+      },
     };
   }
 
-  let cracked = false;                             // natural crack has formed
+  let state: SlabRegime = 'continuous';            // regime carried between hours
   let naturalCrackHour: number | undefined;
   let crackDemand: number | undefined;
   let crackStrength: number | undefined;
+  let jointActivationHour: number | undefined;
+  let activationKI: number | undefined;
+  let activationToughness: number | undefined;
   let preCutPeakRatio: number | undefined;
   let preCutPeakRatioHour: number | undefined;
+  let intactJointHours = 0;                        // hours with an intact notch…
+  let intactJointHoursWithToughness = 0;           // …and a K_IC to test it against
   const exceedanceHoursAfterRelief: number[] = [];
 
   for (let i = 0; i < nt; i++) {
     const row = hourlyInputs[i];
-    const strength = tensileStrengthAt(i);
+    const strength  = tensileStrengthAt(i);
+    const toughness = toughnessAt(i);
 
-    // Regime for this hour. A natural crack is permanent: it outranks the
-    // saw-cut, because a slab that has already broken cannot be un-broken by
-    // cutting it later, and the through-depth crack is the more compliant of
-    // the two discontinuities.
+    // Regime for this hour. The saw-cut turns a continuous slab into a jointed
+    // one; a natural crack or an activated joint is permanent and is never
+    // changed by a later saw-cut.
     const jointCut = sawCutHour === undefined || row.hour >= sawCutHour;
-    let regime: SlabRegime = cracked ? 'cracked' : jointCut ? 'jointed' : 'continuous';
+    let regime: SlabRegime = state === 'continuous' && jointCut ? 'jointed' : state;
 
-    let solved   = solveHour(i, regime);
-    let creepRow = creepRowFor(i, solved.result, strength, cracked);
+    let built = buildRow(i, regime, strength, toughness);
 
     if (regime === 'continuous' && strength > 0) {
-      const ratio = creepRow.demandCapacityRatio;
-      if (preCutPeakRatio === undefined || ratio > preCutPeakRatio) {
-        preCutPeakRatio     = ratio;
+      const dcr = built.creep.demandCapacityRatio;
+      if (preCutPeakRatio === undefined || dcr > preCutPeakRatio) {
+        preCutPeakRatio     = dcr;
         preCutPeakRatioHour = row.hour;
       }
 
-      if (creepRow.creepMaxTensile >= strength) {
+      if (built.creep.creepMaxTensile >= strength) {
         // The slab breaks here: the continuous (infinite-slab) idealization has
         // run out of capacity, so a natural transverse crack forms and the panel
-        // is finite from this hour on. Hour i is re-solved in the cracked regime
-        // — the crack forms during this hour, so its own end-of-hour state is
-        // already relieved. B is lower triangular, so replacing history entry i
-        // only affects this row and later ones, which have not been solved yet.
-        cracked          = true;
+        // is finite from this hour on. Hour i is rebuilt in the cracked regime,
+        // which releases the stress accumulated while continuous — the crack
+        // forms during this hour, so its end-of-hour state is already relieved.
         naturalCrackHour = row.hour;
-        crackDemand      = creepRow.creepMaxTensile;
+        crackDemand      = built.creep.creepMaxTensile;
         crackStrength    = strength;
         regime           = 'cracked';
-
-        solved   = solveHour(i, regime);
-        creepRow = creepRowFor(i, solved.result, strength, true);
+        built            = buildRow(i, regime, strength, toughness);
 
         warnings.push(
           `${row.hour} h after placement: creep-adjusted tensile demand (${crackDemand.toFixed(1)} psi) ` +
@@ -476,15 +502,37 @@ export function runStressModel(input: StressModelInput): StressOutput {
           );
         }
       }
+    } else if (regime === 'jointed' && hasNotch && built.active) {
+      intactJointHours++;
+      if (toughness > 0) {
+        intactJointHoursWithToughness++;
+        if (built.creep.creepKI >= toughness) {
+          // The saw-cut does its job: the crack runs from the notch through the
+          // ligament and the joint becomes a working (free) joint. Hour i is
+          // rebuilt in the activated regime, releasing the restraint the intact
+          // ligament was carrying.
+          jointActivationHour = row.hour;
+          activationKI        = built.creep.creepKI;
+          activationToughness = toughness;
+          regime              = 'activated';
+          built               = buildRow(i, regime, strength, toughness);
+        }
+      }
     }
 
-    if (strength > 0 && regime !== 'continuous' && creepRow.creepMaxTensile >= strength) {
+    if (strength > 0 && regime !== 'continuous' && built.creep.creepMaxTensile >= strength) {
       exceedanceHoursAfterRelief.push(row.hour);
     }
 
-    warnings.push(...solved.hourWarnings);
-    hourlyResults.push(solved.result);
-    creepResults.push(creepRow);
+    // Commit the hour.
+    accAxial += built.result.normalStress;
+    accBend  += built.result.bendingStress;
+    accKI     = built.creep.creepKI;
+    if (built.active) accRegime = regime;
+    state = regime;
+
+    hourlyResults.push(built.result);
+    creepResults.push(built.creep);
   }
 
   if (exceedanceHoursAfterRelief.length > 0) {
@@ -492,6 +540,13 @@ export function runStressModel(input: StressModelInput): StressOutput {
       `Tensile demand still reaches the strength at ${exceedanceHoursAfterRelief.length} hour(s) ` +
       `after the joint/crack relieved the slab (first: ${exceedanceHoursAfterRelief[0]} h after placement); ` +
       `expect additional cracking. The model forms one crack and does not subdivide the panel further.`,
+    );
+  }
+  if (intactJointHours > 0 && intactJointHoursWithToughness === 0) {
+    warnings.push(
+      'No fracture toughness (K_IC) was supplied for the hours after the saw-cut, so the model ' +
+      'cannot tell when the joint cracks through: the saw-cut ligament is treated as intact, ' +
+      'and nearly rigid, for the rest of the window.',
     );
   }
 
@@ -517,9 +572,10 @@ export function runStressModel(input: StressModelInput): StressOutput {
   const cracking: CrackingAssessment = {
     verdict,
     exceedanceHoursAfterRelief,
-    ...(sawCutHour !== undefined         ? { sawCutHour } : {}),
-    ...(naturalCrackHour !== undefined   ? { naturalCrackHour, crackDemand, crackStrength } : {}),
-    ...(preCutPeakRatio !== undefined    ? { preCutPeakRatio, preCutPeakRatioHour } : {}),
+    ...(sawCutHour !== undefined          ? { sawCutHour } : {}),
+    ...(naturalCrackHour !== undefined    ? { naturalCrackHour, crackDemand, crackStrength } : {}),
+    ...(jointActivationHour !== undefined ? { jointActivationHour, activationKI, activationToughness } : {}),
+    ...(preCutPeakRatio !== undefined     ? { preCutPeakRatio, preCutPeakRatioHour } : {}),
   };
 
   return { hourlyResults, creepResults, cracking, warnings };
@@ -554,22 +610,12 @@ function zeroResult(
     pseudoUniformTemp,
     pseudoGradientTemp,
     edgeBendingFactor:         0,
+    axialRestraint:            0,
+    bendingRestraint:          0,
+    releaseNormalStress:       0,
+    releaseBendingStress:      0,
+    releaseKI:                 0,
     solverOk:                  true,
     regime,
   };
 }
-
-/**
- * Invert a 2×2 diagonal-only compliance matrix safely.
- * Off-diagonal terms are forced to zero (VBA multiplies them by 0 anyway).
- * A zero diagonal entry → zero stiffness (free joint in that DOF).
- */
-function safeInverse2x2(M: number[][]): number[][] {
-  const k00 = Math.abs(M[0][0]) > 1e-30 ? 1 / M[0][0] : 0;
-  const k11 = Math.abs(M[1][1]) > 1e-30 ? 1 / M[1][1] : 0;
-  return [
-    [k00, 0],
-    [0, k11],
-  ];
-}
-

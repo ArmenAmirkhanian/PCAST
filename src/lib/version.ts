@@ -45,10 +45,10 @@ export const APP_VERSION = '1.6.0';
  * Version of the design-calculation methodology — the number that makes a
  * printed report reproducible. Changes only when computed results can change.
  */
-export const CALC_VERSION = '2.0.0';
+export const CALC_VERSION = '3.0.0';
 
 /** ISO date (yyyy-mm-dd) on which CALC_VERSION took effect. */
-export const CALC_VERSION_DATE = '2026-12-08';
+export const CALC_VERSION_DATE = '2026-12-09';
 
 // ---------------------------------------------------------------------------
 // Calculation modules
@@ -79,11 +79,12 @@ export const CALC_MODULES: Record<CalcModuleId, CalcModule> = {
   maturity: {
     id: 'maturity',
     label: 'Concrete Maturity & Early Strength',
-    version: '1.0.1',
-    date: '2026-12-08',
+    version: '1.1.0',
+    date: '2026-12-09',
     basis:
       'Exponential hydration model (Schindler & Folliard) with cement-system coefficients, ' +
-      'equivalent-age maturity, and ACI compressive-to-tensile strength development.',
+      'equivalent-age maturity, ACI compressive-to-tensile strength development, and ' +
+      'fracture toughness from the w/cm–age relation.',
     source: 'src/lib/models/hydration/concreteMaturity.ts'
   },
   thermal: {
@@ -100,12 +101,13 @@ export const CALC_MODULES: Record<CalcModuleId, CalcModule> = {
   stress: {
     id: 'stress',
     label: 'Early-Age Stress & Creep',
-    version: '2.0.0',
-    date: '2026-12-08',
+    version: '3.0.0',
+    date: '2026-12-09',
     basis:
-      'Beam-on-elastic-foundation stress analysis with a creep-compliance pseudo-load ' +
-      'transform, joint restraint, mode-I stress intensity, and an hour-by-hour cracking ' +
-      'and saw-cut-timing check.',
+      'Plate-strip-on-elastic-foundation stress analysis (interior stresses) with a ' +
+      'creep-compliance pseudo-load transform, saw-cut joint restraint and mode-I stress ' +
+      'intensity, stress release at the saw-cut, crack and joint activation, and an ' +
+      'hour-by-hour cracking, joint-activation and saw-cut-timing check.',
     source: 'src/lib/models/stress/'
   }
 };
@@ -137,6 +139,58 @@ export interface CalcChangelogEntry {
  * Newest first. CALC_CHANGELOG[0] must match CALC_VERSION / CALC_VERSION_DATE.
  */
 export const CALC_CHANGELOG: CalcChangelogEntry[] = [
+  {
+    version: '3.0.0',
+    date: '2026-12-09',
+    modules: ['maturity', 'stress'],
+    summary:
+      'Stress analysis corrected and extended after an independent check of its theory: ' +
+      'interior Poisson factors, corrected curling sign and joint mechanics, stress release ' +
+      'at the saw-cut and crack, and a fracture-toughness check for the saw-cut joint.',
+    changes: [
+      'Stresses are now the slab-interior values. The fully-restrained axial stress is ' +
+        'E·α·ΔT/(1−ν) (previously E·α·ΔT/(1−ν²)) and the fully-restrained curling stress is ' +
+        'E·α·ΔTg/[2(1−ν)] (previously E·α·ΔTg/2). At ν = 0.15 the axial demand rises about 15% ' +
+        'and the curling demand about 18%, for every project. The predicted natural-crack hour ' +
+        'and the latest safe saw-cut time therefore move earlier, and a saw-cut risk rating can ' +
+        'become more severe. Reports from earlier versions should be re-run.',
+      'The sign of the curling stress was reversed and has been corrected: a top surface warmer ' +
+        'than the bottom now puts the top fiber in compression and the bottom in tension. In ' +
+        'earlier reports the top-fiber and bottom-fiber stress curves are interchanged. The ' +
+        'governing (most tensile) stress, and so the crack hour, was not affected by this error. ' +
+        'The stress intensity KI was affected: the curling part entered with the wrong sign, so ' +
+        'KI was understated whenever the slab was cooling with a cooler top surface (night-time).',
+      'Making the saw-cut, a natural crack, and the joint cracking through now release the ' +
+        'stress that had built up beforehand. Earlier versions changed only how later stress ' +
+        'increments were computed, so the stress accumulated while the slab was continuous was ' +
+        'carried unchanged to the end of the analysis. Stresses, demand/capacity ratios, KI and ' +
+        '"further cracking expected" warnings after the saw-cut or crack hour in earlier reports ' +
+        'are not reliable.',
+      'New check: after the saw-cut, the creep-adjusted KI at the saw-cut tip is compared each ' +
+        'hour with the fracture toughness KIC from the maturity calculation. When KI reaches ' +
+        'KIC the joint is taken to crack through and is analyzed as a free joint from that hour. ' +
+        'Earlier versions kept the ligament under the saw-cut intact, and the slab almost fully ' +
+        'restrained, for the whole analysis. The hour is reported as the joint-activation time.',
+      'The curling stress of a panel with free or partly restrained ends was computed with the ' +
+        'finite-length (Bradbury) factor applied the wrong way round: a free joint received the ' +
+        'fully-restrained stress and a rigid joint the free-edge stress. This is corrected, and ' +
+        'the cracked panel now uses the free-edge value. The end rotation of the panel used for ' +
+        'the joint moment was also wrong for panels longer than about twice the radius of ' +
+        'relative stiffness and has been re-derived. Both affect results after the saw-cut or ' +
+        'crack only.',
+      'The slab–base friction input is the dimensionless friction coefficient (default 1.5, ' +
+        'ACPA EB204). Earlier versions used the number directly as a restraint stiffness in ' +
+        'psi/in, which gave almost no friction restraint. It is now converted to a stiffness from ' +
+        'the slab weight (150 pcf) with friction fully mobilized at 0.02 in of slip, about ' +
+        '65 psi/in for a 10 in slab. Stresses in a jointed or cracked panel rise slightly; the ' +
+        'continuous slab before the saw-cut is unaffected.',
+      'The maturity calculation now also reports the fracture toughness KIC for each hour from ' +
+        'set time onward. Its other results are unchanged.',
+      'Not changed: the creep model, the modulus development, and the use of the mean ' +
+        'temperature and top-to-bottom temperature difference as the thermal loads. Shrinkage is ' +
+        'still not included.'
+    ]
+  },
   {
     version: '2.0.0',
     date: '2026-12-08',
